@@ -211,7 +211,12 @@ public class SctMarketServiceTests : IDisposable
 
         Assert.True(sw.Elapsed >= unwindDelay - TimeSpan.FromMilliseconds(50),
             $"Dispose returned after {sw.Elapsed.TotalMilliseconds:0}ms, expected to block for close to {unwindDelay.TotalMilliseconds:0}ms");
-        Assert.True(refresh.IsCompleted);
+        // The cycle signals its done gate inside its finally block, one scheduler hop before the
+        // async method's own Task flips to completed, so a synchronous IsCompleted read here can
+        // land in that gap on a slow runner. A short bounded wait keeps the assertion's meaning
+        // (the refresh is over once Dispose returns) without the hop race.
+        Assert.True(refresh.Wait(TimeSpan.FromMilliseconds(500)),
+            "the refresh task did not complete within 500ms of Dispose returning");
         Assert.False(File.Exists(snapshotPath));   // a cancelled cycle never writes a snapshot
         Assert.False(svc.FetchInProgress);
         await refresh;
