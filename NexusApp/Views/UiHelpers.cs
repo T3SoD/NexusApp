@@ -12,7 +12,7 @@ public static class UiHelpers
     public static string GetSystem(string location)
     {
         if (location.StartsWith("Pyro") || location == "Akiro Cluster") return "Pyro";
-        if (location is "Glaciem Ring" or "Keeger Belt" or "Levski" or "Breaker Stations Interior" or "Breaker Stations Large Geode") return "Nyx";
+        if (location is "Glaciem Ring" or "Keeger Belt" or "Levski" or "Breaker Stations Interior" or "Breaker Stations Large Geode" or "Nyx I") return "Nyx";
         return "Stanton";
     }
 
@@ -53,7 +53,8 @@ public static class UiHelpers
         "Weapons"         => BrushFromHex("#FF9D4D"),  // HUD warm amber
         "Ship Components" => BrushFromHex("#7FE9E0"),  // HUD cyan
         "Ammo"            => BrushFromHex("#F2C14E"),  // HUD gold
-        _                 => BrushFromHex("#8C887F"),  // muted grey
+        "Attachments"     => BrushFromHex("#66E6A6"),  // HUD green (Hud.BarState.Green)
+        _                 => BrushFromHex("#8C887F"),  // muted grey (Utility, Mission Items)
     };
 
     public static Brush AccentBrush() => (Brush)System.Windows.Application.Current.FindResource("AccentBrush");

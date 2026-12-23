@@ -136,7 +136,7 @@ public class DataServiceMiningSiteTests
             var rocks = sites.SelectMany(s => s.Groups).SelectMany(g => g.Rocks).ToList();
             Assert.Equal(351, rocks.Count);
             Assert.Equal(216, rocks.Sum(r => r.Byproducts.Count));
-            Assert.Equal("1.5.1", svc.MiningDataVersion);
+            Assert.Equal("1.6.0", svc.MiningDataVersion);
         },
         preCreate: dir =>
         {

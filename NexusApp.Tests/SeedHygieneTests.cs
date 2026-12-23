@@ -373,4 +373,150 @@ public class SeedHygieneTests
         Assert.True(Version.TryParse(raw, out var version), $"not a version: {raw}");
         Assert.True(version >= new Version(1, 5, 1), $"version too low: {raw}");
     }
+
+    // ── SC 5.0 refresh pins (data 1.6.0) ─────────────────────────────────────
+
+    // Blueprints an importer gap would lose again: the two from a field report, the two
+    // categories new at 5.0, and the recipes whose every ingredient is a non-mined item.
+    [Fact]
+    public void Sc50Blueprints_ArePresent()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var b in Blueprints(doc))
+            if (b.GetProperty("name").GetString() is { } n) names.Add(n);
+        foreach (var required in new[]
+        {
+            "Skarnov \"Raider Camo\" Rifle", "Skarnov Rifle Battery (30 cap)",
+            "Sion Compensator1", "PT1 (1x Holographic)", "Lux Flashlight",
+            "OptiMax", "MaxLift Tractor Beam",
+            "ParaMed Refill", "LifeGuard Refill", "Cambio SRT Canister", "Metamaterial Test #188",
+        })
+            Assert.True(names.Contains(required), $"5.0 blueprint missing from seed: {required}");
+    }
+
+    // The Library browse cards and landing bars walk a fixed category list. A category the
+    // list does not name is reachable by search only (this hid Mission Items until 1.6.0).
+    [Fact]
+    public void EveryBlueprintCategoryIsBrowsable()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        foreach (var b in Blueprints(doc))
+        {
+            var cat = b.GetProperty("category").GetString() ?? "";
+            Assert.True(NexusApp.Views.MainWindow.BrowseCategories.Contains(cat),
+                $"{b.GetProperty("name").GetString()}: category '{cat}' is not in the browse list");
+        }
+    }
+
+    [Fact]
+    public void AttachmentsCarryAGameSubgroup()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        var subgroups = new[] { "Barrel", "Optics", "Underbarrel" };
+        var count = 0;
+        foreach (var b in Blueprints(doc))
+        {
+            if (b.GetProperty("category").GetString() != "Attachments") continue;
+            count++;
+            var sub = b.TryGetProperty("subCategory", out var s) ? s.GetString() : null;
+            Assert.True(subgroups.Contains(sub), $"{b.GetProperty("name").GetString()}: attachment subgroup '{sub}'");
+        }
+        Assert.True(count > 0, "no Attachments blueprints in the seed");
+    }
+
+    // Non-mined ingredients must survive the import. An unmapped name used to be dropped
+    // without a message, which removed the ingredient or the whole recipe.
+    [Theory]
+    [InlineData("ParaMed Refill", "Recycled Material Composite", "Degnous Root")]
+    [InlineData("Metamaterial Test #188", "Elespo", "Valakkar Fang (Apex)")]
+    [InlineData("Metamaterial Test #173", "WiDoW", "Pouchweed")]
+    [InlineData("Metamaterial Test #152", "Titanium", "Yormandi Eye")]
+    public void NonMinedIngredients_AreKept(string blueprint, string first, string second)
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        var bp = Blueprints(doc).Single(b => b.GetProperty("name").GetString() == blueprint);
+        var ingredients = bp.GetProperty("ingredients").EnumerateArray()
+            .Select(i => i.GetProperty("resourceName").GetString()).ToList();
+        Assert.Contains(first, ingredients);
+        Assert.Contains(second, ingredients);
+    }
+
+    // SC 5.0 renamed the lowest contractor standing from "Neutral" to "Applicant" (the same
+    // standing record). A "Neutral" row would name a rank the game no longer shows.
+    [Fact]
+    public void NoUnlockUsesTheRetiredNeutralRank()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        foreach (var u in BlueprintUnlocks(doc))
+        {
+            var rank = u.TryGetProperty("rank", out var r) ? r.GetString() : null;
+            Assert.NotEqual("Neutral", rank);
+        }
+    }
+
+    // The Library joins unlock rows to blueprints by exact name. A non-breaking space from
+    // the localization made rows that never joined.
+    [Fact]
+    public void NoUnlockNameCarriesANonBreakingSpace()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        foreach (var u in BlueprintUnlocks(doc))
+            foreach (var key in new[] { "blueprintName", "faction", "missionTitle" })
+            {
+                var value = u.TryGetProperty(key, out var v) ? v.GetString() : null;
+                Assert.False(value != null && value.Contains('\u00A0'), $"non-breaking space in {key}: {value}");
+            }
+    }
+
+    // The 4.10.2 localization swapped the names of two Antium pieces and 5.0 still carries
+    // the swap. The seed keeps the 4.10.1 names, so each name must keep its own recipe.
+    [Fact]
+    public void HeldAntiumNames_KeepTheirOwnRecipes()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        double Tungsten(string name) => Blueprints(doc)
+            .Single(b => b.GetProperty("name").GetString() == name)
+            .GetProperty("ingredients").EnumerateArray()
+            .Single(i => i.GetProperty("resourceName").GetString() == "Tungsten")
+            .GetProperty("quantity").GetDouble();
+        Assert.Equal(0.06, Tungsten("Antium Arms Maroon"), 3);
+        Assert.Equal(0.05, Tungsten("Antium Helmet Jet"), 3);
+        Assert.Equal(0.07, Tungsten("Antium Core Jet"), 3);
+    }
+
+    // Nyx I became mineable in SC 5.0. Its ores come from terrain data, so it is a plain
+    // location with no miningSites row.
+    [Fact]
+    public void NyxI_IsALocationForItsOres()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        Assert.Equal("Nyx", doc.RootElement.GetProperty("locationSystems").GetProperty("Nyx I").GetString());
+        foreach (var ore in new[] { "Aluminium", "Gold", "Savrilium", "Sadaryx", "Tungsten" })
+        {
+            var res = doc.RootElement.GetProperty("resources").EnumerateArray()
+                .Single(r => r.GetProperty("name").GetString() == ore);
+            Assert.Contains("Nyx I", res.GetProperty("locations").EnumerateArray().Select(l => l.GetString()));
+        }
+    }
+
+    // UiHelpers.GetSystem is a fixed table (Codex system filter, location colors). A body the
+    // seed adds must be added there too, or it reads as Stanton.
+    [Fact]
+    public void EveryLocationSystemAgreesWithTheUiHelper()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        foreach (var entry in doc.RootElement.GetProperty("locationSystems").EnumerateObject())
+            Assert.True(NexusApp.Views.UiHelpers.GetSystem(entry.Name) == entry.Value.GetString(),
+                $"{entry.Name}: seed says {entry.Value.GetString()}, UiHelpers.GetSystem says {NexusApp.Views.UiHelpers.GetSystem(entry.Name)}");
+    }
+
+    [Fact]
+    public void MiningDataVersion_AtLeast_1_6_0()
+    {
+        using var doc = SeedTestFixture.LoadSeed();
+        var raw = doc.RootElement.GetProperty("miningDataVersion").GetString();
+        Assert.True(Version.TryParse(raw, out var version), $"not a version: {raw}");
+        Assert.True(version >= new Version(1, 6, 0), $"version too low: {raw}");
+    }
 }

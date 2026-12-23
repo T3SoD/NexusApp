@@ -55,6 +55,30 @@ public class LibrarySegmentsTests
         Assert.Equal("Common · Frame + Stock", MainWindow.TierLine("Common", [Slot("Frame"), Slot("Stock")]));
     }
 
+    // SC 5.0 recipes take ingredients that are not mined resources (salvage, plants, creature
+    // parts). Those have no resource row, so they show no rarity word and no false "Common".
+    [Fact]
+    public void IngredientRarity_IsEmptyForANameThatIsNotAResource()
+    {
+        var resources = new List<Resource>
+        {
+            new() { Name = "Gold", Rarity = "rare" },
+            new() { Name = "Pressurized Ice", Rarity = "common" },
+        };
+        Assert.Equal("rare", MainWindow.IngredientRarity(resources, "Gold"));
+        Assert.Equal("common", MainWindow.IngredientRarity(resources, "Pressurized Ice"));
+        Assert.Equal("", MainWindow.IngredientRarity(resources, "Recycled Material Composite"));
+        Assert.Equal("", MainWindow.IngredientRarity(resources, "Pouchweed"));
+    }
+
+    [Fact]
+    public void TierLine_WithNoRarity_ShowsOnlyTheSlots()
+    {
+        static BlueprintSlot Slot(string name) => new(name, ["Recycled Material Composite"], 0.04, "SCU", false, []);
+        Assert.Equal("", MainWindow.TierLine("", []));
+        Assert.Equal("Case", MainWindow.TierLine("", [Slot("Case")]));
+    }
+
     [Fact]
     public void SlotLabel_DropsTheQuantity()
     {

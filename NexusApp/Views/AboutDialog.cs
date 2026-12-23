@@ -13,6 +13,12 @@ public class AboutDialog : Window
 {
     private static readonly (string Label, string[] Changes)[] Changelog =
     [
+        ("App  6.16.1  -  Dec 22, 2026",
+        [
+            "Reference data moves to Star Citizen 5.0 with 105 new craftable blueprints, among them the Skarnov, Model-K2 and Verdict energy weapons, the Hellion pistol, the Raider Camo armor sets and six more Metamaterial Tests. Blueprint unlocks grow by 161 rows, among them the Mercenary Guild, United Resource Workers, the Interstellar Transport Guild and new InterSec, Bounty Hunters Guild and Wikelo contracts. Log receipts for these blueprints now mark owned instead of reading as unrecognized",
+            "The Blueprint Library gains two categories: Attachments for barrels, optics and underbarrel lights and lasers, and Utility for mining gadgets and the MaxLift tractor beam. Mission Items now appears in the browse list, and recipes show their salvage, plant and creature ingredients such as Recycled Material Composite and Pouchweed",
+            "The lowest contractor rank now reads Applicant, as it does in the game. Nyx I is a mining location for the 23 ores found there, the trade planner lists the Hammerhead at 64 SCU, and the new Interstellar Transport Guild hauling contracts carry their container caps",
+        ]),
         ("App  6.16.0  -  Oct 25, 2026",
         [
             "The Mining Codex LOCATIONS list now ranks each body by how often the ore spawns there, from the game's own spawn tables. Each row carries a share bar and a tag: PRIMARY for the ore's own rock, BYPRODUCT (a hollow bar) for ore carried inside another rock, ROC and HAND for gem deposits. Cave sites stay as plain rows",
