@@ -49,7 +49,10 @@ public partial class MainWindow
     // visuals (left strip, ✓ tick, hover pill) in place - so one toggle updates the
     // row without rebuilding the whole list.
     private readonly Dictionary<string, Action<bool>> _bpRowOwned = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly string[] _bpCategories = ["Armor", "Weapons", "Ship Components", "Ammo"];
+    // Every category the seed uses must be listed here, or its blueprints are reachable by search
+    // only: the browse cards and the landing bars both walk this list (SeedHygieneTests pins it).
+    internal static readonly string[] BrowseCategories =
+        ["Armor", "Weapons", "Ship Components", "Ammo", "Attachments", "Utility", "Mission Items"];
 
     private void InitBlueprintBrowse()
     {
@@ -381,7 +384,7 @@ public partial class MainWindow
             default: // root
             {
                 var cards = 0;
-                foreach (var cat in _bpCategories)
+                foreach (var cat in BrowseCategories)
                 {
                     var c = CatCount(cat);
                     if (_bpOwnFilter != BpOwnFilter.All && c == 0) continue;   // hide empties when filtered
@@ -846,7 +849,7 @@ public partial class MainWindow
         BlueprintDetailPanel.Children.Add(new TextBlock { Text = $"{pct}%", FontFamily = headFont, FontSize = 48, FontWeight = FontWeights.Bold, Foreground = accent, Margin = new Thickness(2, 4, 0, 0) });
         BlueprintDetailPanel.Children.Add(new TextBlock { Text = "Mark blueprints as Owned as you unlock them in-game - your manifest fills in here.", FontSize = 12, Foreground = dim, Margin = new Thickness(2, 2, 0, 18), TextWrapping = TextWrapping.Wrap, MaxWidth = 540, HorizontalAlignment = HorizontalAlignment.Left });
 
-        foreach (var cat in _bpCategories)
+        foreach (var cat in BrowseCategories)
         {
             int catTotal = all.Count(b => b.Category == cat);
             int catOwned = all.Count(b => b.Category == cat && App.Settings.IsBlueprintOwned(b.Name));
@@ -1019,6 +1022,12 @@ public partial class MainWindow
         var names = string.Join(" + ", slots.Select(s => s.Name.ToUpperInvariant()));
         return $"{names} {(slots.Count == 1 ? "slot" : "slots")}";
     }
+
+    /// <summary>The rarity of a bill-of-materials ingredient, or "" when the name is not a mined
+    /// resource. Since SC 5.0 recipes also take salvage, plants and creature parts, which have
+    /// no resource row; those must show no rarity word, not a false "Common".</summary>
+    internal static string IngredientRarity(IEnumerable<Resource> resources, string name) =>
+        resources.FirstOrDefault(r => r.Name == name)?.Rarity ?? "";
 
     /// <summary>The small tier text of a SOURCING row: "Common", or "Common · Frame + Stock" when the ore feeds slots.</summary>
     internal static string TierLine(string tier, IReadOnlyList<BlueprintSlot> slots)
@@ -1658,7 +1667,7 @@ public partial class MainWindow
 
         string TierOf(BlueprintIngredient ing, out System.Windows.Media.Brush rarityBrush)
         {
-            var rarity = _vm.AllResources.FirstOrDefault(r => r.Name == ing.ResourceName)?.Rarity ?? "common";
+            var rarity = IngredientRarity(_vm.AllResources, ing.ResourceName);
             rarityBrush = RarityBrush(rarity);
             return rarity.Length > 0 ? char.ToUpper(rarity[0]) + rarity.Substring(1) : "";
         }

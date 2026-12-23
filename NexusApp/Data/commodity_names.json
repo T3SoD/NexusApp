@@ -1,5 +1,5 @@
 {
- "_source": "DataCore resourcetypedatabase + packed global.ini, SC 4.9.0, extracted 2026-08-05",
+ "_source": "DataCore resourcetypedatabase + packed global.ini, SC 4.9.0, extracted 2026-08-05; 6 rows added at SC 5.0.0",
  "names": {
   "7abd6c08-3755-4a2a-ba3f-cb3019c2f213": "Ace Interceptor Helmet",
   "dc6fbcbb-5990-4ed5-82ee-93152dab7845": "Agricium",
@@ -205,6 +205,12 @@
   "91e0d004-ecd2-48b5-af06-5dbeed33460d": "Xa'Pyen",
   "1e5e3c87-5e4c-4cac-8a17-6a46f97abb8a": "Yormandi Eye",
   "910562b9-93d9-4e46-af2d-ba0858f231d0": "Zip",
+  "2f4932f2-a948-45ed-b157-909d42cd4811": "Pouchweed",
+  "58e144c4-dcba-4ea6-9d8e-660a7940978c": "Gatala Fungi",
+  "470b72bc-5145-4350-8b8d-1cf9fcb09171": "icePick Cryptokey (Recalled)",
+  "db838bfc-b5a5-4ac3-bb09-ca4c3eb7f06e": "Re-Authorizer Cryptokey (Recalled)",
+  "3228eaa5-d268-4373-bada-f52dbfee7673": "Walesko Cryptokey (Recalled)",
+  "0a3d65cd-c563-45e2-a7d5-d65bc58986b3": "FUNT Cryptokey (Recalled)",
   "c4aab556-6ac3-4c62-a81a-8608d2855f20": "Cooler",
   "67914a88-252d-40b0-85cd-3dd260c9f080": "Heat",
   "460e7516-8162-4d02-bcbb-09deec89df1f": "mobyGlass Personal Computers"

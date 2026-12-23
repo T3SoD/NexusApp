@@ -367,8 +367,8 @@
   "id": "aegs-hammerhead",
   "name": "Hammerhead",
   "manufacturer": "Aegis Dynamics",
-  "totalScu": 40,
-  "maxBoxScu": 16
+  "totalScu": 64,
+  "maxBoxScu": 32
  },
  {
   "id": "rsi-hermes",

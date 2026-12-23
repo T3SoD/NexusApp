@@ -40,6 +40,20 @@ public class GameLogBlueprintImporterTests
         Assert.Equal("Metamaterial Test #152", importer.ResolveLine(line, null));
     }
 
+    // A field report on a 4.10 build: two receipts the seed did not carry until data 1.6.0
+    // (SC 5.0). The rifle name has inner quotes and the battery a parenthesis; extraction keeps
+    // both and exact-match resolution closes the loop. SeedHygieneTests pins the seed entries.
+    [Theory]
+    [InlineData("Skarnov \"Raider Camo\" Rifle")]
+    [InlineData("Skarnov Rifle Battery (30 cap)")]
+    public void Resolve_SkarnovReceipts_MatchTheSeedEntries(string name)
+    {
+        var line = RealLine(name);
+        Assert.Equal(name, GameLogBlueprintImporter.ExtractRawName(line));
+        var importer = new GameLogBlueprintImporter(["Skarnov \"Raider Camo\" Rifle", "Skarnov Rifle Battery (30 cap)"]);
+        Assert.Equal(name, importer.ResolveLine(line, null));
+    }
+
     [Fact]
     public void ExtractRawName_SkinnedWeapon_KeepsInternalQuotes()
     {
