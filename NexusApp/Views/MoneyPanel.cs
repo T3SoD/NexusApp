@@ -227,6 +227,9 @@ public sealed class MoneyPanel : UserControl
 
         _profitBody.Children.Clear();
 
+        // A panel that just opened shows the balance at once.
+        if (entrance) { _walletRoll.Reset(); _liquidRoll.Reset(); }
+
         // WALLET block first (OCR wallet ruling 2026-08-06: top of this panel), then the rule,
         // then the SESSION PROFIT surfaces unchanged below it.
         BuildWalletBlock();
@@ -542,7 +545,10 @@ public sealed class MoneyPanel : UserControl
                 FontFamily = Hud.Font("MonoFont"), FontSize = 15, Foreground = valBrush,
                 Margin = new Thickness(0, 2, 0, 0),
             };
-            value.Inlines.Add(new Run(s.Value));
+            var number = new Run(s.Value);
+            if (s.Kind == ConversionKind.Liquid)
+                _liquidRoll.Show(App.Wallet.Estimate, value, v => number.Text = v is { } n ? ProfitDisplay.Format(n) : s.Value);
+            value.Inlines.Add(number);
             value.Inlines.Add(new Run(" aUEC")
             {
                 FontFamily = Hud.Font("UiFont"), FontSize = 9.5, Foreground = Hud.Br("FgDimBrush"),
@@ -558,6 +564,11 @@ public sealed class MoneyPanel : UserControl
 
     private static readonly Brush ConversionLiquidFill = new SolidColorBrush(Color.FromArgb(0x1F, 0x7F, 0xE9, 0xE0));
     private static readonly Brush ConversionGainFill = new SolidColorBrush(Color.FromArgb(0x24, 0x66, 0xE6, 0xA6));
+
+    // The wallet balance in its two places on this panel. The panel is rebuilt whole, so the
+    // rolls live here and carry on into the new elements.
+    private readonly BalanceRoll _walletRoll = new();
+    private readonly BalanceRoll _liquidRoll = new();
 
     // ── WALLET block (OCR wallet spec sections 5/6/11; ruling 2026-08-06: top of this panel).
     // Estimate, provenance, state chip, inline SET BALANCE editor. All words and arithmetic come
@@ -588,6 +599,9 @@ public sealed class MoneyPanel : UserControl
                     FontSize = 10.5, Foreground = Hud.Br("FgDimBrush"), Margin = new Thickness(0, 6, 0, 14),
                 });
         }
+
+        // No LIQUID segment means no number on screen to roll from later.
+        if (!segs.Any(s => s.Kind == ConversionKind.Liquid)) _liquidRoll.Reset();
 
         var head = new Grid { Margin = new Thickness(0, 0, 0, 9) };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -624,12 +638,14 @@ public sealed class MoneyPanel : UserControl
         // The estimate: 28px mono, deliberately under the 40px SESSION PROFIT hero below - the
         // panel keeps one hero number. N0 renders the minus sign; IMPOSSIBLE stays red, unclamped.
         var bigRow = new StackPanel { Orientation = Orientation.Horizontal };
-        bigRow.Children.Add(new TextBlock
+        var balance = new TextBlock
         {
             FontFamily = Hud.Font("MonoFont"), FontSize = 28, FontWeight = FontWeights.Medium,
             Foreground = WalletValueBrush(state),
-            Text = wallet.Estimate is { } est ? ProfitDisplay.Format(est) : ProfitDisplay.NoneValue,
-        });
+        };
+        _walletRoll.Show(wallet.Estimate, balance,
+            v => balance.Text = v is { } n ? ProfitDisplay.Format(n) : ProfitDisplay.NoneValue);
+        bigRow.Children.Add(balance);
         if (wallet.HasAnchor)
         {
             bigRow.Children.Add(new TextBlock

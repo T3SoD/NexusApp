@@ -1003,13 +1003,15 @@ public partial class MainWindow : Window
     // impossible, dim not-set/offline/waiting. The value is the exact estimate; money never wears cyan. Refreshed on the
     // light 1.5s timer (the AGING boundary raises no event) plus Wallet.Changed for instant
     // capture flips.
+    private readonly BalanceRoll _walletRoll = new();
+
     private void UpdateWalletChip()
     {
         var w = App.Wallet;
         if (w == null) return;
         var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc,
                                         DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
-        WalletChipText.Text = WalletDisplay.HeaderValue(w.Estimate);
+        _walletRoll.Show(w.Estimate, WalletChipText, v => WalletChipText.Text = WalletDisplay.HeaderValue(v));
         var dim = (System.Windows.Media.Brush)FindResource("FgDimBrush");
         var brush = state switch
         {

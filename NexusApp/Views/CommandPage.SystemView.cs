@@ -542,6 +542,8 @@ public sealed partial class CommandPage
     }
 
     // ── wallet plus the money that moved ─────────────────────────────────────────────────────────
+    private readonly BalanceRoll _walletRoll = new();
+
     private FrameworkElement WalletPanel()
     {
         var sp = new StackPanel();
@@ -568,8 +570,13 @@ public sealed partial class CommandPage
                 _ => Br("FgDimBrush"),
             },
         };
-        var balanceRun = new Run(w.Estimate is { } est ? ProfitDisplay.Format(est) : ProfitDisplay.NoneValue);
+        var balanceRun = new Run();
         value.Inlines.Add(balanceRun);
+        // Page entry belongs to the entrance roll below; a change while the page is open rolls
+        // from the number shown.
+        if (!_entrancePlayed) _walletRoll.Reset();
+        _walletRoll.Show(w.Estimate, value,
+            v => balanceRun.Text = v is { } n ? ProfitDisplay.Format(n) : ProfitDisplay.NoneValue);
         // Only a real balance rolls up. The "- - -" placeholder is not a number and must never be
         // animated toward one, or an unknown wallet would read as a wallet counting to zero.
         if (w.Estimate is { } roll) _kpiCountTargets.Add((balanceRun, roll, ""));

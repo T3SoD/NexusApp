@@ -2499,6 +2499,9 @@ public partial class OverlayWindow : Window
         App.Profit.Changed -= OnProfitChanged;
         App.GameLogFeed.SessionLiveChanged -= OnProfitSessionLiveChanged;
         if (App.Wallet != null) App.Wallet.Changed -= _onWalletChanged;
+        // Closing a window does not reliably unload its elements.
+        _hubWalletRoll.Stop();
+        _tradeWalletRoll.Stop();
         App.Telemetry.StateChanged -= _onWalletChanged;
         App.Market.Changed -= _onMarketChanged;
         App.Locations.Changed -= _onLocationChanged;
@@ -3861,6 +3864,7 @@ public partial class OverlayWindow : Window
         var w = App.Wallet;
         if (w == null)
         {
+            _hubWalletRoll.Reset();
             HubWalletValue.Text = ProfitDisplay.NoneValue;
             HubWalletValue.Foreground = dim;
             HubWalletSub.Text = "Wallet tracking is not running.";
@@ -3869,8 +3873,8 @@ public partial class OverlayWindow : Window
         {
             var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc,
                                             DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
-            HubWalletValue.Text = w.Estimate is { } est ? ProfitDisplay.Format(est) + " aUEC"
-                                                        : ProfitDisplay.NoneValue;
+            _hubWalletRoll.Show(w.Estimate, HubWalletValue,
+                v => HubWalletValue.Text = v is { } n ? ProfitDisplay.Format(n) + " aUEC" : ProfitDisplay.NoneValue);
             HubWalletValue.Foreground = state switch
             {
                 WalletUiState.Current or WalletUiState.Live => (Brush)FindResource("GoldBrush"),
@@ -4120,6 +4124,10 @@ public partial class OverlayWindow : Window
         TradeSessionHost.Content = BuildTradeMoneyBlock();
     }
 
+    // The wallet balance on the HUB ledger and on the TRADE tab.
+    private readonly BalanceRoll _hubWalletRoll = new();
+    private readonly BalanceRoll _tradeWalletRoll = new();
+
     // Anchored money block. The WALLET line became the conversion bar (spec 2026-08-09 section 4):
     // a wallet that drops by 693,600 while SESSION goes red says you lost money on a good buy, when
     // what actually happened is the money moved into cargo. The bar shows the move.
@@ -4140,6 +4148,9 @@ public partial class OverlayWindow : Window
         var segs = ConversionDisplay.Segments(App.Wallet?.Estimate, inCargo, expected);
         var barSegs = segs.Where(s => s.Kind != ConversionKind.Expected).ToList();
         var expectedSeg = segs.FirstOrDefault(s => s.Kind == ConversionKind.Expected);
+        // The balance is in the LIQUID segment or in the wallet row. A bar without LIQUID shows
+        // neither, so there is no number to roll from later.
+        if (barSegs.Count > 0 && !barSegs.Any(s => s.Kind == ConversionKind.Liquid)) _tradeWalletRoll.Reset();
         if (barSegs.Count == 0) stack.Children.Add(BuildTradeWalletRow());
         else stack.Children.Add(BuildConversionBar(barSegs, 26));
         if (expectedSeg is not null)
@@ -4186,7 +4197,10 @@ public partial class OverlayWindow : Window
             {
                 FontFamily = (FontFamily)FindResource("MonoFont"), FontSize = 12, Foreground = valBrush,
             };
-            value.Inlines.Add(new System.Windows.Documents.Run(s.Value));
+            var number = new System.Windows.Documents.Run(s.Value);
+            if (s.Kind == ConversionKind.Liquid)
+                _tradeWalletRoll.Show(App.Wallet!.Estimate, value, v => number.Text = v is { } n ? ProfitDisplay.Format(n) : s.Value);
+            value.Inlines.Add(number);
             value.Inlines.Add(new System.Windows.Documents.Run(" aUEC")
             {
                 FontFamily = (FontFamily)FindResource("UiFont"), FontSize = 9, Foreground = dim,
@@ -4294,7 +4308,9 @@ public partial class OverlayWindow : Window
         };
         if (w?.Estimate is { } est)
         {
-            value.Inlines.Add(new System.Windows.Documents.Run(ProfitDisplay.Format(est)));
+            var number = new System.Windows.Documents.Run();
+            _tradeWalletRoll.Show(est, value, v => number.Text = ProfitDisplay.Format(v ?? est));
+            value.Inlines.Add(number);
             value.Inlines.Add(new System.Windows.Documents.Run(" aUEC")
             {
                 FontFamily = (FontFamily)FindResource("UiFont"), FontSize = 9.5, Foreground = dim,
@@ -4303,6 +4319,7 @@ public partial class OverlayWindow : Window
         else
         {
             // The chip's not-set word; no unit, "not set aUEC" would read as a value.
+            _tradeWalletRoll.Reset();
             value.Inlines.Add(new System.Windows.Documents.Run("not set"));
         }
         Grid.SetColumn(value, 1);
