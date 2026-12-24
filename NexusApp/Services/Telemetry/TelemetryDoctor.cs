@@ -18,7 +18,8 @@ public enum TelemetryState
 
 /// <summary>What is known about the connection at one moment. Consent is null until the player answers.
 /// ProfileEnabled and HasPassphrase come from the game profile. EverConnectedThisSession means a frame
-/// arrived earlier in this game session. HasBalance means a balance other than zero is present.</summary>
+/// arrived earlier in this game session. A frozen stream keeps FramesArriving true.
+/// HasBalance means a balance other than zero is present.</summary>
 public sealed record TelemetryInputs(bool? Consent, bool GameRunning, bool ProfileEnabled, bool HasPassphrase,
     bool ServerRunningLineSeen, bool Refused, bool EverConnectedThisSession, bool FramesArriving,
     bool Frozen, bool HasBalance, TimeSpan SinceGameStart);
@@ -26,8 +27,9 @@ public sealed record TelemetryInputs(bool? Consent, bool GameRunning, bool Profi
 /// <summary>Folds the inputs into one state. No I/O, so each rule has a unit test.</summary>
 public static class TelemetryDoctor
 {
-    /// <summary>How long a starting game has before a missing service counts as a failure.</summary>
-    public static readonly TimeSpan ConnectGrace = TimeSpan.FromSeconds(30);
+    /// <summary>How long a starting game has before a missing service counts as a failure. The game can
+    /// write its "server is running" line 20 s after its process starts.</summary>
+    public static readonly TimeSpan ConnectGrace = TimeSpan.FromSeconds(60);
 
     // The order of the checks is the rule: the first match wins.
     public static TelemetryState Evaluate(TelemetryInputs i)

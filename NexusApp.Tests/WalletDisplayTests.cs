@@ -101,6 +101,20 @@ public class WalletDisplayTests
             WalletDisplay.Provenance("Telemetry", read, Now, live: false));
     }
 
+    // While live, the number on screen comes from the feed, so the anchor source must not be named.
+    [Theory]
+    [InlineData("Manual")]
+    [InlineData("Ocr")]
+    [InlineData("Telemetry")]
+    [InlineData(null)]
+    public void LiveProvenanceIgnoresTheAnchorSource(string? source)
+    {
+        Assert.Equal("live from Star Citizen, 4m ago",
+            WalletDisplay.Provenance(source, Now.AddMinutes(-4), Now, live: true));
+        Assert.Equal("live from Star Citizen, moments ago",
+            WalletDisplay.Provenance(source, null, Now, live: true));
+    }
+
     [Fact]
     public void ProvenanceNamesTheSourceAndAge()
     {

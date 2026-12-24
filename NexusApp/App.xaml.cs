@@ -520,8 +520,8 @@ public partial class App : Application
         if (Settings.Current.AutoScanContracts) ContractScan.Start();
 
         // Wallet OCR: event-driven only (no polling). The burst gates itself on the toggle, a
-        // configured region, and foreground relevance; the tracker does its own dispatcher-side
-        // flush, so the feed-thread event routes straight through.
+        // configured region, and foreground relevance. It confirms a balance on a pool thread, and
+        // the tracker state belongs to the UI thread, so the handler goes through the dispatcher.
         WalletOcr = new WalletOcrService();
         if (Settings.Current.WalletRegion is { } wor) WalletOcr.SetRegion(wor.X, wor.Y, wor.Width, wor.Height);
         WalletCap = new WalletCapture(GameLogFeed,
@@ -530,7 +530,7 @@ public partial class App : Application
                 && !Telemetry.IsLive,
             currentEstimate: () => Wallet.Estimate);
         WalletCap.BalanceCaptured += (balance, triggerUtc, captureUtc) =>
-            Wallet.OnBalanceCaptured(balance, triggerUtc, captureUtc);
+            Current.Dispatcher.BeginInvoke(() => Wallet.OnBalanceCaptured(balance, triggerUtc, captureUtc));
     }
 
     // Builds the user's customDisplay -> official localization map from their global.ini, so the

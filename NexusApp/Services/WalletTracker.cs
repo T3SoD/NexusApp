@@ -409,8 +409,9 @@ public sealed class WalletTracker : IDisposable
         if (willReplayToMe || newFile) Reset();
     }
 
-    // The feed raises each line to every consumer before it raises CaughtUp, so the profit tracker has
-    // booked every trade in the file by now.
+    // Every line that the feed routed to the profit tracker has reached it before CaughtUp is raised.
+    // A re-read that goes only to the log monitor window gives the profit tracker none of the replayed
+    // lines, so a trade it had not read before that re-read stays unbooked.
     internal void OnFeedCaughtUp()
     {
         _tailBehind = false;

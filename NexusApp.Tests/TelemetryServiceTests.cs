@@ -17,6 +17,8 @@ public class TelemetryServiceTests
     private const string ServerLine = "<GameTelemetry> Local services server is running on 127.0.0.1:2942";
     private const string ServerLineOtherPort = "<GameTelemetry> Local services server is running on 127.0.0.1:3100";
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);   // only ends a hung test
+    // Past the grace of a starting game, plus the hold of a new state and one check.
+    private static readonly TimeSpan PastGrace = TelemetryDoctor.ConnectGrace + TimeSpan.FromSeconds(2);
     private static TimeSpan Sec(double seconds) => TimeSpan.FromSeconds(seconds);
 
     private sealed class FakeConnection(int port, string passphrase, DateTime openedUtc, CancellationToken ct)
@@ -90,6 +92,7 @@ public class TelemetryServiceTests
         public volatile bool Demo;
         public volatile bool GameRunning = true;
         public volatile TelemetryProfile Profile = new(true, Passphrase);
+        public volatile string? BuildRoot;
         public volatile Action<FakeConnection>? OnConnect;
         public volatile Action<Action> Post = a => a();
         public volatile Func<int, bool> PortOwnedByGame = _ => true;
@@ -106,11 +109,12 @@ public class TelemetryServiceTests
 
         public Rig(string? realProfileRoot = null)
         {
+            BuildRoot = realProfileRoot ?? @"C:\test-game";
             Service = new TelemetryService(
                 consent: () => (bool?)_consent,
                 isDemo: () => Demo,
                 gameRunning: () => GameRunning,
-                buildRoot: () => realProfileRoot ?? @"C:\test-game",
+                buildRoot: () => BuildRoot,
                 readProfile: realProfileRoot is not null ? null : _ =>
                 {
                     Interlocked.Increment(ref _profileReads);
@@ -461,6 +465,79 @@ public class TelemetryServiceTests
     }
 
     [Fact]
+    public void ConsentOffIsPublishedAtOnce()
+    {
+        using var rig = new Rig();
+        rig.GoLive();
+        using var raised = new ManualResetEventSlim();
+        rig.Service.StateChanged += raised.Set;
+
+        rig.Consent = false;
+        rig.Service.Refresh();
+
+        // The clock stands still, so a state that is held cannot be published.
+        Assert.True(raised.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(TelemetryState.Off, rig.Service.State);
+    }
+
+    // The balance belongs to the game of the old folder. The wallet of the new channel must not get it.
+    [Fact]
+    public void ChangedBuildRootEndsTheConnection()
+    {
+        using var rig = new Rig();
+        rig.GoLive();
+        var old = rig.Last;
+
+        rig.BuildRoot = @"C:\other-game";
+        old.Emit(new TelemetryFrame(100, InPlay: true, HasActor: true, 499_735));   // before the service sees the change
+        rig.Settle();
+        Assert.True(old.Cancelled);
+        Assert.False(rig.Service.ServerRunningLineSeen);
+
+        rig.Advance(Sec(5));
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.Equal(TelemetryState.Connecting, rig.Service.State);   // not Reconnecting: a new start
+        Assert.Equal(WalletFeed.None, rig.Service.WalletFeed);
+        Assert.Equal(500_000, Assert.Single(rig.Balances).Balance);
+
+        rig.Service.IngestLogLine(ServerLineOtherPort);
+        rig.Advance(Sec(0.5));
+        Assert.Equal(2, rig.ConnectionCount);
+        Assert.Equal(3100, rig.Last.Port);
+    }
+
+    // The log of the new folder can be read before the next check sees that the folder changed.
+    [Fact]
+    public void ServerLineOfTheNewBuildRootIsKept()
+    {
+        using var rig = new Rig();
+        rig.GoLive();
+        var old = rig.Last;
+
+        rig.BuildRoot = @"C:\other-game";
+        rig.Service.IngestLogLine(ServerLineOtherPort);
+        rig.Advance(Sec(1));
+
+        Assert.True(old.Cancelled);
+        Assert.Equal(2, rig.ConnectionCount);
+        Assert.Equal(3100, rig.Last.Port);
+    }
+
+    [Fact]
+    public void BuildRootInOtherLetterCaseKeepsTheConnection()
+    {
+        using var rig = new Rig();
+        rig.GoLive();
+        rig.BuildRoot = @"c:\TEST-GAME";
+        rig.Emit(499_735);
+        rig.Advance(Sec(2));
+
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.False(rig.Last.Cancelled);
+        Assert.Equal(2, rig.Balances.Count);
+    }
+
+    [Fact]
     public void PortComesFromTheLogLine()
     {
         using var rig = new Rig { OnConnect = c => c.Fail(new IOException()) };
@@ -647,11 +724,11 @@ public class TelemetryServiceTests
     }
 
     [Fact]
-    public void NoServiceNeedsThirtySecondsAndNoServerLine()
+    public void NoServiceNeedsTheGraceAndNoServerLine()
     {
         using var rig = new Rig { GameLogHasServerLine = false, OnConnect = c => c.Fail(new IOException()) };
         rig.Start();
-        rig.Advance(Sec(30));
+        rig.Advance(TelemetryDoctor.ConnectGrace);
         Assert.Equal(TelemetryState.Connecting, rig.Service.State);
         rig.Advance(Sec(2));
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
@@ -668,7 +745,7 @@ public class TelemetryServiceTests
     {
         using var rig = new Rig { GameLogHasServerLine = false };
         rig.Start();
-        rig.Advance(Sec(60));
+        rig.Advance(PastGrace);
 
         Assert.True(rig.ProfileReads > 0);   // the state still needs the profile
         Assert.Equal(0, rig.ConnectionCount);
@@ -698,7 +775,7 @@ public class TelemetryServiceTests
         rig.GameRunning = false;
         rig.Advance(Sec(5));
         rig.GameRunning = true;
-        rig.Advance(Sec(60));
+        rig.Advance(PastGrace);
 
         Assert.Equal(1, rig.ConnectionCount);
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
@@ -763,12 +840,12 @@ public class TelemetryServiceTests
     {
         using var rig = new Rig { PortOwnedByGame = _ => false };
         rig.Start();
-        rig.Advance(Sec(60));
+        rig.Advance(PastGrace);
 
         Assert.Equal(0, rig.ConnectionCount);
         Assert.False(rig.Service.ServerRunningLineSeen);
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
-        Assert.Equal(6, rig.OwnerChecks.Count);   // at 0, 1, 3, 7, 15 and 31 s
+        Assert.Equal(7, rig.OwnerChecks.Count);   // at 0, 1, 3, 7, 15, 31 and 61 s
     }
 
     [Fact]
@@ -814,12 +891,12 @@ public class TelemetryServiceTests
     {
         using var rig = new Rig { PortOwnedByGame = _ => throw new InvalidOperationException() };
         rig.Start();
-        rig.Advance(Sec(60));
+        rig.Advance(PastGrace);
         Assert.Equal(0, rig.ConnectionCount);
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
 
         rig.PortOwnedByGame = _ => true;
-        rig.Advance(Sec(2));
+        rig.Advance(Sec(30));   // the longest wait between two checks
         Assert.Equal(1, rig.ConnectionCount);
     }
 
@@ -837,7 +914,7 @@ public class TelemetryServiceTests
         var waits = opened.Skip(1).Zip(opened, (next, previous) => (next - previous).TotalSeconds);
         Assert.Equal(new double[] { 1, 2, 4, 8 }, waits);
 
-        rig.Advance(Sec(25));
+        rig.Advance(PastGrace);
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
         Assert.DoesNotContain(TelemetryState.Refused, rig.States);
 

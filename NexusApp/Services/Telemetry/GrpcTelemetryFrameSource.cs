@@ -71,8 +71,9 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
 
     // Runs for each transport connection, also for one that the HTTP client opens again by itself. The
     // passphrase is sent only after this returns. Another program can take the port just before the
-    // connect and give it back just after. So the check is not who listens on the port now, but who has
-    // the other end of this connection.
+    // connect and give it back just after. So the check is not who listens on the port now, but the
+    // process that Windows reports for the other end of this connection. That is the process that created
+    // the listening socket.
     private async ValueTask<Stream> ConnectAsync(DnsEndPoint target, StrongBox<bool> notGame, CancellationToken ct)
     {
         if (target.Host != "127.0.0.1" || target.Port != _port) throw new InvalidOperationException();

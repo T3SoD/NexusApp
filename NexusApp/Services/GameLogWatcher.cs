@@ -113,6 +113,7 @@ public sealed class GameLogWatcher : IDisposable
         _path = path ?? "";
         _partial.Clear();
         _catchingUp = true;
+        _lengthSeen = -1;   // not known: if the look below fails, the old values must not count as caught up
         try
         {
             if (File.Exists(_path))

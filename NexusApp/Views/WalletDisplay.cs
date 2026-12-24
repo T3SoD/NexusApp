@@ -52,10 +52,11 @@ internal static class WalletDisplay
 
     internal static string Provenance(string? source, DateTime? anchorUtc, DateTime nowUtc, bool live = false)
     {
+        // While live, the number on screen is the feed value, whatever set the anchor.
+        if (live) return $"live from Star Citizen, {(anchorUtc is { } a ? AgeText(nowUtc - a) : "moments")} ago";
         if (source is null || anchorUtc is null) return SetupHint;
         var age = AgeText(nowUtc - anchorUtc.Value);
-        if (source == "Telemetry")
-            return live ? $"live from Star Citizen, {age} ago" : $"last read from Star Citizen {age} ago";
+        if (source == "Telemetry") return $"last read from Star Citizen {age} ago";
         return source == "Manual" ? $"manual entry, {age} ago" : $"captured from mobiGlas {age} ago";
     }
 

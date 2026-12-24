@@ -46,8 +46,9 @@ public static class LoopbackPortOwner
         catch { return false; }
     }
 
-    /// <summary>The process that has the server end of the connection between these two ports on
-    /// 127.0.0.1, or null when there is not exactly one or when the table cannot be read. Windows shows
+    /// <summary>The process that Windows reports for the server end of the connection between these two
+    /// ports on 127.0.0.1, or null when there is not exactly one or when the table cannot be read. Windows
+    /// reports the process that created the listening socket. Windows shows
     /// the server end as soon as the connect succeeds, before the server accepts it.</summary>
     public static int? ConnectionPid(int serverPort, int clientPort)
     {

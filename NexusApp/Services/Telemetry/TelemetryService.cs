@@ -42,6 +42,7 @@ public sealed class TelemetryService : IDisposable
     private readonly object _gate = new();
     private bool _started, _disposed, _feedValueThisSession;
     private int? _serverPort;   // from the "server is running" line of the current game session
+    private string? _serverRoot;   // the build root whose Game.log had that line
     private bool _portNotOwned;  // the last check found that the game does not own that port
     private bool _serverLineForgotten;  // the next dial must not wait for a retry of the old line
     private TelemetryState _state = TelemetryState.NotAsked;
@@ -49,6 +50,7 @@ public sealed class TelemetryService : IDisposable
     private TaskCompletionSource _wake = NewSignal();
 
     // Everything below belongs to the loop.
+    private string? _root;   // the build root that the current connection is for
     private bool _wasOn, _gameMissing, _everConnected;
     private volatile bool _gameOpen;   // the UI thread reads it
     private DateTime _gameStart, _gameMissingSince;
@@ -110,7 +112,8 @@ public sealed class TelemetryService : IDisposable
     /// <summary>When the last new frame arrived. The game can send an old frame again: that does not count.</summary>
     public DateTime? LastFrameUtc { get { lock (_gate) return _lastFrameUtc; } }
 
-    /// <summary>State changed. A state is published after it holds for one second.</summary>
+    /// <summary>State changed. A state is published after it holds for one second. Off and NotAsked are
+    /// published at once.</summary>
     public event Action? StateChanged;
 
     /// <summary>(balance, utc, firstOfConnection). Raised at once, for a balance that is not zero and
@@ -127,7 +130,8 @@ public sealed class TelemetryService : IDisposable
         _ = Task.Run(() => RunAsync(_stop.Token));
     }
 
-    /// <summary>Applies a changed consent setting now, not at the next check.</summary>
+    /// <summary>Applies a changed consent setting now, not at the next check. It wakes the loop, which owns
+    /// the state, so the new state is published just after this returns.</summary>
     public void Refresh()
     {
         lock (_gate) _wake.TrySetResult();
@@ -139,7 +143,8 @@ public sealed class TelemetryService : IDisposable
         // With the game closed, a replayed log is from an earlier game. _gameOpen also covers the short
         // time after the tail is pointed at a file, when the process check reports "not running".
         if (isReplay && !_gameOpen && !_gameRunning()) return;
-        lock (_gate) _serverPort = port;
+        var root = _buildRoot();
+        lock (_gate) (_serverPort, _serverRoot) = (port, root);
     }
 
     public void Dispose()
@@ -217,6 +222,7 @@ public sealed class TelemetryService : IDisposable
         var consent = Consent();
         var running = _gameRunning();
         TrackGame(running, now);
+        TrackRoot(now);
 
         var on = consent == true;
         if (on != _wasOn)
@@ -256,6 +262,28 @@ public sealed class TelemetryService : IDisposable
         lock (_gate) _feedValueThisSession = false;
     }
 
+    // Another build root is another game channel with its own wallet, so it starts like a new game.
+    private void TrackRoot(DateTime now)
+    {
+        var root = _buildRoot();
+        if (SameRoot(root, _root)) return;
+        _root = root;
+        if (_frames is not null) Logger.Info("[TEL] game folder changed, connection closed");
+        _everConnected = false;
+        _notOwnedLogged = false;
+        _gameStart = now;
+        Disconnect();
+        ForgetAttempts();
+        lock (_gate)
+        {
+            _feedValueThisSession = false;
+            // The log of the new folder can be read before this check. Its line must stay.
+            if (!SameRoot(_serverRoot, root)) ForgetServerLine();
+        }
+    }
+
+    private static bool SameRoot(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
     private void ForgetAttempts()
     {
         _refused = false;
@@ -271,7 +299,7 @@ public sealed class TelemetryService : IDisposable
 
     private void Dial(DateTime now)
     {
-        var root = _buildRoot();
+        var root = _root;
         TelemetryProfile? profile = _profileStale || ProfileCanDiffer(root) ? LoadProfile(root) : null;
         if (_frames is not null || !_profileEnabled || !_hasPassphrase) return;
 
@@ -442,8 +470,12 @@ public sealed class TelemetryService : IDisposable
         var first = _lastBalance is null;
         _lastBalance = balance;
         lock (_gate) _feedValueThisSession = true;
-        // This can wait in the UI queue while the player switches telemetry off.
-        Post(() => { if (Consent() == true) BalanceChanged?.Invoke(balance, now, first); });
+        // This can wait in the UI queue while the player switches telemetry off or changes the game folder.
+        var root = _root;
+        Post(() =>
+        {
+            if (Consent() == true && SameRoot(_buildRoot(), root)) BalanceChanged?.Invoke(balance, now, first);
+        });
     }
 
     private void Publish(bool? consent, bool running, DateTime now)
@@ -457,7 +489,9 @@ public sealed class TelemetryService : IDisposable
             _raw = raw;
             _rawSince = now;
         }
-        if (raw == _posted || Since(ref _rawSince, now) < StateHold) return;
+        if (raw == _posted) return;
+        // The hold removes flicker. An answer from the player does not flicker and must show at once.
+        if (raw is not (TelemetryState.Off or TelemetryState.NotAsked) && Since(ref _rawSince, now) < StateHold) return;
         _posted = raw;
         Logger.Info($"[TEL] state {raw}");
         Post(() =>
