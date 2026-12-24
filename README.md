@@ -20,12 +20,16 @@ Nexus reads `Game.log` as you play. It auto-collects blueprints the moment that 
 The **Blueprint Network** adds ownership tracking for friends or your org. You trade library files, and then everyone sees who owns what.
 
 > **Disclaimer:** Nexus is an unofficial, fan-made tool. Nexus has no affiliation with Cloud Imperium Games (CIG) or Roberts Space Industries (RSI). CIG and RSI do not endorse or sponsor Nexus. Star Citizen®, Roberts Space Industries® and Cloud Imperium® are registered trademarks of Cloud Imperium Rights LLC.
+>
+> NexusApp is an independent, unofficial project. It is neither endorsed nor supported by Roberts Space Industries or Cloud Imperium Games. NexusApp and all its features are free.
 
 > **EAC-safe by design:** Nexus runs fully outside Star Citizen. It does not inject code. It does not read memory. It does not modify game files.
 >
-> Nexus does only two kinds of operation on the game. It captures your screen with the standard Windows OCR APIs. It reads the plain-text `Game.log` that the game writes to disk, and the `global.ini` localization file when one is present. It opens both as read-only and in shared mode.
+> Nexus does only three kinds of operation on the game. It captures your screen with the standard Windows OCR APIs. It reads the plain-text `Game.log` that the game writes to disk, and the `global.ini` localization file when one is present. It opens both as read-only and in shared mode.
 >
-> Nexus installs per-user. It makes no network calls unless you turn on one of two optional online features: update checks (contacts GitHub only: github.com and GitHub's own file-download host) or live market prices (contacts UEX's community API at api.uexcorp.uk). Both features stay off until you say yes. The whole pipeline is open source in this repo. Easy Anti-Cheat has nothing to flag.
+> The third operation is optional and stays off until you turn it on. Nexus connects to the game's own local telemetry service on the same PC, read-only, to read your aUEC balance. For this connection, Nexus also reads the telemetry setting and passphrase from your game profile file, as read-only. The telemetry connection sends no game action. It uses the service that the publisher provides for third-party tools.
+>
+> Nexus installs per-user. It makes no internet connections unless you turn on one of two optional online features: update checks (contacts GitHub only: github.com and GitHub's own file-download host) or live market prices (contacts UEX's community API at api.uexcorp.uk and SC Trade Tools at sc-trade.tools). Both features stay off until you say yes. The telemetry connection goes only to `127.0.0.1` (this PC), and telemetry data stays on your PC. The whole pipeline is open source in this repo. Easy Anti-Cheat has nothing to flag.
 
 ## Features
 
@@ -54,10 +58,46 @@ The **Blueprint Network** adds ownership tracking for friends or your org. You t
 - **Shopping list:** Add resources or blueprint ingredients. Nexus then highlights them in scan results and history.
 - **Persistent work orders:** Refinery timers survive when Nexus restarts.
 - **Crash recovery:** If Windows reports a display error, Nexus restarts itself once and shows a notice on the Operations dashboard. Your work orders and hauls are safe. The Diagnostics section in Settings has a CPU rendering toggle and a row for the last automatic restart.
-- **Offline by default:** You do not need an account. Nexus makes no network calls unless you enable one of two optional online features (update checks or live market prices). Nexus stores settings and work orders locally on your PC.
+- **Offline by default:** You do not need an account. Nexus makes no internet connections unless you enable one of two optional online features (update checks or live market prices). The optional [game telemetry](#game-telemetry) connection stays on your PC. Nexus stores settings and work orders locally on your PC.
 - **Opt-in updates:** Nexus asks once whether it can check GitHub for new versions. If you say yes, it checks each time Nexus starts, verifies every download, and asks before it installs anything.
 - **Opt-in live market prices:** Nexus asks once whether it can show live sell prices from UEX, a community-run price database. If you say yes, Nexus fetches prices about once an hour while it is open and caches them locally, so prices still show when you are offline. Prices show on the RS Signal Decoder, the Mining Codex, the Refinery Tracker, and the overlay scan cards. An optional sell column in the Mining Codex list compares ores at a glance. UEX prices are community-reported and can be stale; Nexus marks the age of each price rather than presenting it as guaranteed-current.
 - **Interface scale:** Grow the whole app and the overlay independently, from 100% to 150%, for high-resolution displays.
+
+## Game telemetry
+
+Nexus can read your aUEC balance from Star Citizen itself. The balance is exact while connected. It includes changes that `Game.log` does not record. This feature is optional and stays off until you turn it on.
+
+**To turn it on**
+
+1. In Nexus, open **Settings**. In the **GAME TELEMETRY** section, turn on **Read live data from Star Citizen**.
+2. In Star Citizen, open **Options > Comms, FOIP, VR & Head Tracking**. Set **Game Telemetry** to **Yes**.
+
+To stop, turn off the switch in Nexus. The connection stops at once.
+
+**What it reads**
+
+- Your aUEC balance. This is the only value that Nexus shows or saves from the telemetry data at this time.
+- A message counter, the game and menu state, and whether your character is loaded. Nexus uses these to check that the data is current.
+- The telemetry setting and the telemetry passphrase in your game profile.
+
+The game sends other data in the same messages. Nexus does not use, show or save it.
+
+**How it connects**
+
+Nexus connects only after the game log reports that the telemetry service is running. Before each connection, Nexus also checks with Windows that the Star Citizen process listens on the telemetry port. This check reads a Windows network table and does not open the game process. It lowers the risk that the passphrase goes to another program, but it is not a guarantee.
+
+**How it uses the data**
+
+- Nexus uses the passphrase only to connect. It sends the passphrase only to the telemetry service on your PC. It does not store or log it.
+- Nexus shows the balance in the wallet.
+- Nexus saves the last balance, and balance changes that `Game.log` does not explain, in `wallet.json` in `%AppData%\NexusApp`. It keeps at most 200 changes for each game channel. The file stays until you delete it.
+- Telemetry data stays on your PC. Nexus writes no balance and no passphrase to its log or diagnostic snapshot.
+
+**Limits**
+
+- You must turn on Game Telemetry in the game.
+- The publisher states that the data format can change with any game patch.
+- When there is no data, Nexus shows why. The wallet then uses the balance estimate again, from the last known balance and `Game.log`.
 
 ## Screenshots
 
@@ -201,6 +241,8 @@ One person builds Nexus for the mining community. Feedback from people who use N
 
 You can report a bug, suggest a feature, or tell me how Nexus works for you. **Message T3SoD on Discord** or **[open an issue on GitHub](https://github.com/T3SoD/NexusApp/issues)**. All feedback is welcome. It helps to shape the future of Nexus.
 
+Support and privacy questions: [open an issue on the GitHub repository](https://github.com/T3SoD/NexusApp/issues). An issue is public. Do not put your telemetry passphrase or other personal data in it.
+
 When you report a bug, you can attach a diagnostic snapshot. To make a snapshot, do these steps:
 
 - Open the **Settings** module at the bottom of the app dock.
@@ -212,4 +254,4 @@ The snapshot combines the Nexus version, your OS, and your recent log into one f
 
 ## License
 
-Nexus uses the [MIT License](LICENSE).
+Nexus uses the [MIT License](LICENSE). The MIT License does not cover the files under `NexusApp/Telemetry/proto/`. Those files, and the code generated from them, stay under the Star Citizen Developer Terms and Licence. See [NOTICE](NOTICE).

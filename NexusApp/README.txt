@@ -11,6 +11,10 @@ DISCLAIMER
   Roberts Space Industries® and Cloud Imperium® are registered
   trademarks of Cloud Imperium Rights LLC.
 
+  NexusApp is an independent, unofficial project. It is neither
+  endorsed nor supported by Roberts Space Industries or Cloud Imperium
+  Games. NexusApp and all its features are free.
+
   NexusApp reads pixel data from your screen. NexusApp shows reference
   information from a local database.
 
@@ -22,6 +26,9 @@ DISCLAIMER
     - to track your hauling contracts
     - to track your server and shard
     - to fill in your RSI handle for a shared-library export
+
+  Game telemetry is optional. It is off until you turn it on. See the
+  GAME TELEMETRY section below.
 
   NexusApp does NOT do these things:
     - read game memory
@@ -109,9 +116,12 @@ LIVE MARKET PRICES
   Decoder, Mining Codex, or Refinery Tracker). You can also turn this
   on or off in SETTINGS.
 
-  When you turn this on, NexusApp gets sell prices from UEX. UEX is a
-  community-run price database. NexusApp refreshes the prices about
-  one time each hour while it is open. NexusApp sends only its app
+  When you turn this on, NexusApp connects to UEX (api.uexcorp.uk) and
+  SC Trade Tools (sc-trade.tools). NexusApp gets sell prices from UEX
+  and commodity listings from SC Trade Tools. UEX is a
+  community-run price database. While it is open, NexusApp refreshes
+  the UEX prices about one time each hour. It refreshes the SC Trade
+  Tools listings about every six hours. NexusApp sends only its app
   name and version with each request. NexusApp sends no account, no
   key, and nothing about you.
 
@@ -123,6 +133,37 @@ LIVE MARKET PRICES
   from these saved prices between fetches. UEX prices come from the
   community. Prices can be old. NexusApp shows the age of each price
   next to it.
+
+
+GAME TELEMETRY
+--------------
+
+  NexusApp can read your aUEC balance from Star Citizen itself. It
+  connects to the telemetry service of the game on this PC
+  (127.0.0.1). The balance is exact while connected. It includes
+  changes that Game.log does not record.
+
+  This feature is off until you turn it on. To turn it on:
+    1. In NexusApp, open Settings. In the GAME TELEMETRY section, turn
+       on "Read live data from Star Citizen".
+    2. In Star Citizen, open Options > Comms, FOIP, VR & Head
+       Tracking. Set Game Telemetry to Yes.
+
+  The connection is read-only. It sends no game action. It uses the
+  service that the publisher provides for third-party tools.
+
+  NexusApp reads your balance, and the data that shows if the balance
+  is current. It reads the telemetry setting and passphrase from your
+  game profile. It sends the passphrase only to the service on this PC.
+  It does not store or log the passphrase.
+
+  NexusApp saves your balance data in wallet.json in
+  %AppData%\NexusApp. The file stays until you delete it. Telemetry
+  data stays on your PC.
+
+  The publisher states that the data format can change with any game
+  patch. When there is no data, NexusApp shows why and uses the
+  balance estimate again.
 
 
 FIRST TIME SETUP
@@ -222,5 +263,9 @@ SUPPORT
   To report a bug or to send feedback, open an issue on GitHub:
     https://github.com/T3SoD/NexusApp/issues
   You can also reach T3SoD on Discord.
+
+  Support and privacy questions: open an issue on the GitHub
+  repository. An issue is public. Do not put your telemetry passphrase
+  or other personal data in it.
 
 ========================================

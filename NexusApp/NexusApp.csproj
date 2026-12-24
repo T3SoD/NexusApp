@@ -98,6 +98,22 @@
     <EmbeddedResource Include="Data\demo\**\*" />
   </ItemGroup>
 
+  <!-- The publisher's license requires that its text and notice go with every copy, builds
+       included. They ship in their own folder, not at the root of the output. -->
+  <ItemGroup>
+    <None Remove="Telemetry\proto\LICENSE-RSI.txt;Telemetry\proto\NOTICE-RSI.txt" />
+    <None Include="Telemetry\proto\LICENSE-RSI.txt;Telemetry\proto\NOTICE-RSI.txt">
+      <Link>Licenses\StarCitizen\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+    </None>
+    <!-- License texts of the packages that the telemetry connection ships. -->
+    <None Update="Licenses\ThirdParty\*.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Always</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+
   <!-- Cargo Planner 3D scene (Three.js, vendored for offline) served to the WebView2 host. -->
   <ItemGroup>
     <None Remove="Web\cargo\**\*" />

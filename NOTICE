@@ -1,0 +1,71 @@
+NexusApp
+Copyright (c) 2026 T3SoD
+
+The NexusApp code uses the MIT License in LICENSE. This file names the parts
+that come from other sources.
+
+
+Files that the MIT License does not cover
+-----------------------------------------
+
+The MIT License in LICENSE does not cover the files under
+NexusApp/Telemetry/proto/. Those files stay under the "Star Citizen Developer
+Terms and Licence" in NexusApp/Telemetry/proto/LICENSE-RSI.txt. The same terms
+cover the C# code that the build generates from them.
+
+
+Star Citizen telemetry definition files
+---------------------------------------
+
+Source repository: https://github.com/cig-oss/starcitizen-sdk
+Commit:            6142464
+Game version:      Star Citizen Alpha 5.0.0
+
+Files in the source repository:
+  crates/sc-telemetry-proto/proto/sc/game/telemetry/v1/api.proto
+  crates/sc-telemetry-proto/proto/sc/game/telemetry/v1/types.proto
+
+Files in this repository:
+  NexusApp/Telemetry/proto/sc/game/telemetry/v1/api.proto
+  NexusApp/Telemetry/proto/sc/game/telemetry/v1/types.proto
+
+Both files are unchanged.
+
+The publisher's notice is in NexusApp/Telemetry/proto/NOTICE-RSI.txt. That
+notice is an unchanged copy and describes the publisher's own repository. Where
+it names LICENSE, this repository has the text in LICENSE-RSI.txt. NexusApp
+does not include the software or the assets that the notice lists.
+
+Each NexusApp build includes LICENSE-RSI.txt and NOTICE-RSI.txt in the folder
+Licenses/StarCitizen/.
+
+
+NuGet packages for the telemetry connection
+-------------------------------------------
+
+The license texts are in NexusApp/Licenses/ThirdParty/. Each build includes
+them in the folder Licenses/ThirdParty/.
+
+Google.Protobuf 3.37.1
+  License: BSD-3-Clause
+  Copyright 2008 Google Inc.
+  https://github.com/protocolbuffers/protobuf
+  Text: NexusApp/Licenses/ThirdParty/Google.Protobuf-LICENSE.txt
+
+Grpc.Net.Client, Grpc.Net.Common and Grpc.Core.Api 2.85.0
+  License: Apache-2.0
+  Copyright 2019 The gRPC Authors
+  https://github.com/grpc/grpc-dotnet
+  Text: NexusApp/Licenses/ThirdParty/gRPC-LICENSE.txt
+
+Microsoft.Extensions.Logging.Abstractions and
+Microsoft.Extensions.DependencyInjection.Abstractions 8.0.1
+  License: MIT
+  Copyright (c) .NET Foundation and Contributors
+  https://github.com/dotnet/runtime
+  Text: NexusApp/Licenses/ThirdParty/Microsoft.Extensions-LICENSE.txt
+
+Grpc.Tools 2.86.0 (used only during the build, not included in builds)
+  License: Apache-2.0
+  Copyright 2018 The gRPC Authors
+  https://github.com/grpc/grpc
