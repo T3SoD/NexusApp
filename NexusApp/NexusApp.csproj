@@ -40,6 +40,15 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.11" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4078.44" />
+    <PackageReference Include="Google.Protobuf" Version="3.37.1" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
+    <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Read-only game telemetry: client types are generated at build time from the
+       definition files. Their license and notice files stay beside them. -->
+  <ItemGroup>
+    <Protobuf Include="Telemetry\proto\**\*.proto" ProtoRoot="Telemetry\proto" GrpcServices="Client" />
   </ItemGroup>
 
   <!-- Let the test project reach internal seams (e.g. Logger.WriteTo). -->

@@ -10,3 +10,4 @@
 *.zip binary
 *.ttf binary
 *.otf binary
+NexusApp/Telemetry/proto/** -text
