@@ -530,8 +530,12 @@
                      SetActivePage / RefreshMarketConsent; collapsed (zero height) whenever there is
                      nothing to ask, so every page renders exactly as it did without it. The page-tinted
                      wrapper keeps the strip's translucent amber fill reading the same as on Operations. ── -->
+                <!-- The telemetry strip host (consent or problem, RefreshTelemetryStrip) sits under it. -->
                 <Border Grid.Row="1" Background="{DynamicResource PageBgBrush}">
-                    <ContentControl x:Name="MarketConsentHost" Visibility="Collapsed" Margin="20,16,20,0"/>
+                    <StackPanel>
+                        <ContentControl x:Name="MarketConsentHost" Visibility="Collapsed" Margin="20,16,20,0"/>
+                        <ContentControl x:Name="TelemetryStripHost" Visibility="Collapsed" Margin="20,16,20,0"/>
+                    </StackPanel>
                 </Border>
 
                 <!-- viewport stage: the existing page content + boot/sweep overlays -->

@@ -4,6 +4,7 @@ using System.Windows.Input;
 using NexusApp.Models;
 using NexusApp.Services;
 using NexusApp.Services.Map;
+using NexusApp.Services.Telemetry;
 using NexusApp.ViewModels;
 using static NexusApp.Views.UiHelpers;
 
@@ -159,6 +160,9 @@ public partial class MainWindow : Window
         // (WalletTracker raises off the feed thread; marshal like the other chip sources).
         if (App.Wallet != null)
             App.Wallet.Changed += () => Dispatcher.BeginInvoke(UpdateWalletChip);
+        // A problem strip appears and goes with the connection state.
+        if (App.Telemetry != null)
+            App.Telemetry.StateChanged += () => Dispatcher.BeginInvoke(RefreshTelemetryStrip);
         // Pause/resume the RS auto-scan itself on the same signal - moved from App.xaml.cs's
         // OnForegroundRelevanceChanged (app review, Task 9), unwrapped exactly as it ran there
         // (that handler called SetScanForegroundActive directly, with no Dispatcher marshal).
@@ -452,6 +456,7 @@ public partial class MainWindow : Window
     {
         if (page == _activePage) return;
         _activePage = page;
+        _marketStripSeenThisVisit = false;
 
         PageCommand.Visibility    = page == "command"    ? Visibility.Visible : Visibility.Collapsed;
         PageScan.Visibility       = page == "scan"       ? Visibility.Visible : Visibility.Collapsed;
@@ -569,6 +574,7 @@ public partial class MainWindow : Window
         {
             MarketConsentHost.Content = null;
             MarketConsentHost.Visibility = Visibility.Collapsed;
+            RefreshTelemetryStrip();
             return;
         }
 
@@ -612,11 +618,84 @@ public partial class MainWindow : Window
         MarketConsentHost.Content = Hud.NoticeStrip(MarketNotice.ConsentEyebrow, MarketNotice.ConsentBody,
                                                     new[] { enable, decline }, onDismiss: null);
         MarketConsentHost.Visibility = Visibility.Visible;
+        _marketStripSeenThisVisit = true;
+        RefreshTelemetryStrip();
         // Both answers call RefreshCodexPrices, so answering "Turn on" while standing on the Codex
         // rebuilds the dossier with its price block as soon as a snapshot exists (a cached one
         // right away, a first-ever fetch when the cycle publishes) without the user having to
         // leave and re-enter the page. The decoder line needs no equivalent: it repaints on its
         // next decode.
+    }
+
+    // ── Game telemetry strips ────────────────────────────────────────────────
+    private bool _marketStripSeenThisVisit;   // cleared by SetActivePage
+    private bool _telemetryConsentLogged;
+    private readonly HashSet<TelemetryState> _telemetryProblemsShown = new();       // logged once per state per app run
+    private readonly HashSet<TelemetryState> _telemetryProblemsDismissed = new();   // for this app run only
+
+    /// <summary>
+    /// Fills or clears the telemetry strip host: the one-time consent question, or a problem that
+    /// the player must correct in the game. Same pages as the market data strip. Called at the end
+    /// of RefreshMarketConsent (so also on every page switch), on a connection state change and by
+    /// the strip's own buttons. TelemetryNotice.StripFor holds the gate.
+    /// </summary>
+    private void RefreshTelemetryStrip()
+    {
+        if (TelemetryStripHost == null) return;
+
+        var state = App.Telemetry.State;
+        var choice = _activePage is "scan" or "reference" or "workorders" or "trade" or "map"
+            ? TelemetryNotice.StripFor(App.Settings.Current.TelemetryEnabled, AppPaths.IsDemoProfile,
+                  _marketStripSeenThisVisit, state, _telemetryProblemsDismissed.Contains(state))
+            : TelemetryStrip.None;
+
+        if (choice == TelemetryStrip.Consent)
+        {
+            if (!_telemetryConsentLogged)
+            {
+                _telemetryConsentLogged = true;
+                Logger.Info("[TEL] consent strip shown");
+            }
+
+            var enable = Hud.StripButton(TelemetryNotice.ConsentEnable);
+            enable.Click += (_, _) => AnswerTelemetryConsent(true);
+            var decline = Hud.StripButton(TelemetryNotice.ConsentDecline);
+            decline.Click += (_, _) => AnswerTelemetryConsent(false);
+            TelemetryStripHost.Content = Hud.NoticeStrip(TelemetryNotice.ConsentEyebrow, TelemetryNotice.ConsentBody,
+                                                         new[] { enable, decline }, onDismiss: null);
+        }
+        else if (choice == TelemetryStrip.Problem && TelemetryNotice.ProblemStrip(state) is { } problem)
+        {
+            if (_telemetryProblemsShown.Add(state)) Logger.Info($"[TEL] problem strip shown {state}");
+
+            var open = Hud.StripButton(TelemetryNotice.OpenSettings);
+            open.Click += (_, _) => OpenSettingsGameTab();
+            TelemetryStripHost.Content = Hud.NoticeStrip(problem.Eyebrow, problem.Body, new[] { open }, onDismiss: () =>
+            {
+                _telemetryProblemsDismissed.Add(state);
+                Logger.Info($"[TEL] problem strip dismissed {state}");
+                RefreshTelemetryStrip();
+            }, danger: problem.Red);
+        }
+        else
+        {
+            TelemetryStripHost.Content = null;
+            TelemetryStripHost.Visibility = Visibility.Collapsed;
+            return;
+        }
+        // Under the market strip, that strip's bottom margin is already the gap.
+        var top = MarketConsentHost.Visibility == Visibility.Visible ? 0 : 16;
+        TelemetryStripHost.Margin = new Thickness(20, top, 20, 0);
+        TelemetryStripHost.Visibility = Visibility.Visible;
+    }
+
+    private void AnswerTelemetryConsent(bool enabled)
+    {
+        App.Settings.Current.TelemetryEnabled = enabled;
+        App.Settings.Save();
+        Logger.Info(enabled ? "[TEL] consent on" : "[TEL] consent off");
+        if (enabled) App.Telemetry.Refresh();   // connect now, not at the next check
+        RefreshTelemetryStrip();
     }
 
     // Brief holographic page-in (fade + rise) played whenever a tab becomes active, extending the

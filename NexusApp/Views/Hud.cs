@@ -300,11 +300,17 @@ public static partial class Hud
     // updated-to strips, and the market data consent host above the decoder, codex and
     // tracker pages): icon box + eyebrow + wrapping body + optional action buttons +
     // optional dismiss. Geometry and colors are the approved relaunch-strip values; only
-    // the words differ.
-    internal static FrameworkElement NoticeStrip(string eyebrow, string bodyText, IEnumerable<Button> actions, Action? onDismiss)
+    // the words differ. danger paints the same chrome red, for a feature that is blocked.
+    internal static FrameworkElement NoticeStrip(string eyebrow, string bodyText, IEnumerable<Button> actions, Action? onDismiss,
+                                                 bool danger = false)
     {
+        var accent = Br(danger ? "DangerBrush" : "AccentBrush");
+        var line = danger ? new SolidColorBrush(Color.FromArgb(0x6B, 0xFF, 0x6B, 0x6B)) : Br("AccentStrongBrush");
+        var iconFill = danger ? Color.FromArgb(0x0F, 0xFF, 0x6B, 0x6B) : Color.FromArgb(0x0F, 0xFF, 0xB2, 0x3E);
+        var panelFill = danger ? Color.FromArgb(0x14, 0xFF, 0x6B, 0x6B) : Color.FromArgb(0x14, 0xFF, 0xB2, 0x3E);
+
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // amber icon
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // icon
         grid.ColumnDefinitions.Add(new ColumnDefinition());                             // eyebrow + message
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });   // action + dismiss buttons
 
@@ -313,15 +319,15 @@ public static partial class Hud
         var icon = new Border
         {
             Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(4, 0, 14, 0),
-            BorderBrush = Br("AccentStrongBrush"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-            Background = new SolidColorBrush(Color.FromArgb(0x0F, 0xFF, 0xB2, 0x3E)),
+            BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+            Background = new SolidColorBrush(iconFill),
             Child = new Viewbox
             {
                 Width = 17, Height = 17,
                 Child = new Path
                 {
                     Data = Geometry.Parse("M21,12 A9,9 0 1 1 18,5.3 M21,4 L21,9 L16,9"),
-                    Stroke = Br("AccentBrush"), StrokeThickness = 1.7, Fill = Brushes.Transparent,
+                    Stroke = accent, StrokeThickness = 1.7, Fill = Brushes.Transparent,
                     Width = 24, Height = 24, Stretch = Stretch.Uniform,
                 },
             },
@@ -332,7 +338,7 @@ public static partial class Hud
         body.Children.Add(new TextBlock
         {
             Text = eyebrow, FontFamily = Font("DisplayFont"), FontSize = 10, FontWeight = FontWeights.Bold,
-            Foreground = Br("AccentBrush"), Margin = new Thickness(0, 0, 0, 5),
+            Foreground = accent, Margin = new Thickness(0, 0, 0, 5),
         });
         body.Children.Add(new TextBlock
         {
@@ -352,16 +358,17 @@ public static partial class Hud
         Grid.SetColumn(buttons, 2); grid.Children.Add(buttons);
 
         var panel = Panel(grid, chamfer: 12, padding: new Thickness(14, 12, 14, 12),
-                          bg: new SolidColorBrush(Color.FromArgb(0x14, 0xFF, 0xB2, 0x3E)),
-                          border: Br("AccentStrongBrush"));
-        // Left amber edge accent (mock .relaunch-strip::before: 2px bar, 10px top/bottom inset, radius 2, amber glow).
+                          bg: new SolidColorBrush(panelFill),
+                          border: line);
+        // Left edge accent in the strip colour (mock .relaunch-strip::before: 2px bar, 10px top/bottom inset, radius 2, amber glow).
         panel.Children.Add(new Border
         {
             Width = 2, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch,
             Margin = new Thickness(0, 10, 0, 10), CornerRadius = new CornerRadius(2),
-            Background = Br("AccentBrush"), IsHitTestVisible = false,
-            Effect = new DropShadowEffect { Color = Col("AccentBrush"), BlurRadius = 8, ShadowDepth = 0, Opacity = 0.8 },
+            Background = accent, IsHitTestVisible = false,
+            Effect = new DropShadowEffect { Color = Col(danger ? "DangerColor" : "AccentColor"), BlurRadius = 8, ShadowDepth = 0, Opacity = 0.8 },
         });
+        System.Windows.Automation.AutomationProperties.SetName(panel, eyebrow);
         panel.Margin = new Thickness(0, 0, 0, 16);
         return panel;
     }

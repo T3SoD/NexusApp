@@ -8,6 +8,9 @@ public enum TelemetryTone { Grey, Amber, Red, Green }
 /// <summary>How far the wallet can trust the balance that came from the game.</summary>
 public enum WalletFeed { None, Live, Waiting, Held }
 
+/// <summary>Which telemetry notice strip a page shows.</summary>
+public enum TelemetryStrip { None, Consent, Problem }
+
 // All user-facing text and display rules for the telemetry connection, pure and testable,
 // mirroring MarketNotice.
 internal static class TelemetryNotice
@@ -82,6 +85,18 @@ internal static class TelemetryNotice
             true),
         _ => null,
     };
+
+    // The consent question waits while the market data strip shows (one consent strip at a time),
+    // and for the rest of that page visit: it must not take the place of a button just clicked.
+    public static TelemetryStrip StripFor(bool? consent, bool isDemo, bool marketStripSeenThisVisit,
+        TelemetryState state, bool dismissedForThisState)
+    {
+        if (ShouldShowConsent(consent, isDemo))
+            return marketStripSeenThisVisit ? TelemetryStrip.None : TelemetryStrip.Consent;
+        return consent == true && !isDemo && !dismissedForThisState && ProblemStrip(state) is not null
+            ? TelemetryStrip.Problem
+            : TelemetryStrip.None;
+    }
 
     // Empty when the state has no useful time, or when that time is not known.
     public static string StatusLine(TelemetryState s, DateTime? lastFrameLocal, DateTime? checkedLocal) => s switch

@@ -16,6 +16,31 @@ public class TelemetryNoticeTests
         Assert.False(TelemetryNotice.ShouldShowConsent(false, false));
     }
 
+    [Fact]
+    public void StripChoice()
+    {
+        static TelemetryStrip For(bool? consent, TelemetryState state, bool demo = false,
+                                  bool market = false, bool dismissed = false) =>
+            TelemetryNotice.StripFor(consent, demo, marketStripSeenThisVisit: market, state, dismissed);
+
+        // Never asked: one consent strip at a time, so it waits while the market strip shows. It
+        // also waits when that strip was answered a moment ago on the same page visit: a double
+        // click must not answer a question that the player has not read.
+        Assert.Equal(TelemetryStrip.None, For(null, TelemetryState.NotAsked, market: true));
+        // After a page switch the market strip has not been seen, so the question shows.
+        Assert.Equal(TelemetryStrip.Consent, For(null, TelemetryState.NotAsked, market: false));
+        Assert.Equal(TelemetryStrip.None, For(null, TelemetryState.NotAsked, demo: true));
+
+        Assert.Equal(TelemetryStrip.Problem, For(true, TelemetryState.GameTelemetryOff));
+        Assert.Equal(TelemetryStrip.Problem, For(true, TelemetryState.NoService));
+        // The market strip holds back only the consent question, not a problem.
+        Assert.Equal(TelemetryStrip.Problem, For(true, TelemetryState.GameTelemetryOff, market: true));
+        Assert.Equal(TelemetryStrip.None, For(true, TelemetryState.GameTelemetryOff, dismissed: true));
+        Assert.Equal(TelemetryStrip.None, For(true, TelemetryState.Live));
+        Assert.Equal(TelemetryStrip.None, For(true, TelemetryState.GameTelemetryOff, demo: true));
+        Assert.Equal(TelemetryStrip.None, For(false, TelemetryState.GameTelemetryOff));
+    }
+
     [Theory]
     [MemberData(nameof(AllStates))]
     public void EveryStateHasAWordAndASentence(TelemetryState state)
