@@ -81,7 +81,7 @@ public sealed class TelemetryService : IDisposable
         GameLogFeed? feed = null, Func<string, TelemetryProfile>? readProfile = null,
         Func<int, ITelemetryFrameSource>? sourceFactory = null, Func<DateTime>? utcNow = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null, Action<Action>? post = null,
-        Func<int, bool>? portOwnedByGame = null)
+        Func<int, bool>? portOwnedByGame = null, Func<int, int, bool>? connectionOwnedByGame = null)
     {
         _consent = consent;
         _isDemo = isDemo;
@@ -89,7 +89,7 @@ public sealed class TelemetryService : IDisposable
         _buildRoot = buildRoot;
         _readProfile = readProfile ?? GameProfileReader.Read;
         _profileIsFile = readProfile is null;
-        _sourceFactory = sourceFactory ?? (port => new GrpcTelemetryFrameSource(port, _portOwnedByGame));
+        _sourceFactory = sourceFactory ?? (port => new GrpcTelemetryFrameSource(port, connectionOwnedByGame));
         _portOwnedByGame = portOwnedByGame ?? LoopbackPortOwner.OwnedByGame;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _delay = delay ?? Task.Delay;
@@ -408,7 +408,7 @@ public sealed class TelemetryService : IDisposable
             Logger.Info("[TEL] refused, reading the profile again");
             return;
         }
-        // The source checks the owner again with the connection open, before it sends the passphrase.
+        // The source checks who has the other end of the open connection, before it sends the passphrase.
         if (error is TelemetryNotGameException) NotePortNotOwned();
         ScheduleRetry(error is TelemetryBusyException && _nextRetry < BusyRetry ? BusyRetry : _nextRetry);
     }

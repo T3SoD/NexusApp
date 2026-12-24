@@ -8,6 +8,9 @@ namespace NexusApp.Tests;
 // The service runs on its own task, but no test waits for real time. Rig holds the clock and the
 // delay. The service asks for a new delay only when it has handled everything that came before, so
 // that request is the signal that the assertions can run.
+// This class and GrpcTelemetryFrameSourceTests write the same lines to the shared log, so they do not
+// run at the same time.
+[Collection("Telemetry log")]
 public class TelemetryServiceTests
 {
     private const string Passphrase = "alpha-bravo-charlie";

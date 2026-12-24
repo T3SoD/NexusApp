@@ -21,13 +21,13 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
 
     private readonly int _port;
     private readonly string _address;
-    private readonly Func<int, bool> _portOwnedByGame;
+    private readonly Func<int, int, bool> _connectionOwnedByGame;
 
-    public GrpcTelemetryFrameSource(int port, Func<int, bool>? portOwnedByGame = null)
+    public GrpcTelemetryFrameSource(int port, Func<int, int, bool>? connectionOwnedByGame = null)
     {
         _port = port;
         _address = Address(port);
-        _portOwnedByGame = portOwnedByGame ?? LoopbackPortOwner.OwnedByGame;
+        _connectionOwnedByGame = connectionOwnedByGame ?? LoopbackPortOwner.ConnectionOwnedByGame;
     }
 
     internal static string Address(int port)
@@ -70,8 +70,9 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
     }
 
     // Runs for each transport connection, also for one that the HTTP client opens again by itself. The
-    // passphrase is sent only after this returns. Another program can take the port between an earlier
-    // check and the connect, so the owner is checked here, with the connection already open.
+    // passphrase is sent only after this returns. Another program can take the port just before the
+    // connect and give it back just after. So the check is not who listens on the port now, but who has
+    // the other end of this connection.
     private async ValueTask<Stream> ConnectAsync(DnsEndPoint target, StrongBox<bool> notGame, CancellationToken ct)
     {
         if (target.Host != "127.0.0.1" || target.Port != _port) throw new InvalidOperationException();
@@ -79,7 +80,7 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
         try
         {
             await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, _port), ct).ConfigureAwait(false);
-            if (!OwnedByGame())
+            if (!GameHasOtherEnd(socket))
             {
                 Volatile.Write(ref notGame.Value, true);
                 throw new TelemetryNotGameException();
@@ -93,9 +94,9 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
         }
     }
 
-    private bool OwnedByGame()
+    private bool GameHasOtherEnd(Socket socket)
     {
-        try { return _portOwnedByGame(_port); }
+        try { return _connectionOwnedByGame(_port, ((IPEndPoint)socket.LocalEndPoint!).Port); }
         catch { return false; }   // not known is not enough to send the passphrase
     }
 
