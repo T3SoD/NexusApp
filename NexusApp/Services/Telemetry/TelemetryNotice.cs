@@ -86,13 +86,16 @@ internal static class TelemetryNotice
         _ => null,
     };
 
-    // The consent question waits while the market data strip shows (one consent strip at a time),
-    // and for the rest of that page visit: it must not take the place of a button just clicked.
-    public static TelemetryStrip StripFor(bool? consent, bool isDemo, bool marketStripSeenThisVisit,
+    // "command" is the Operations page, which the app opens on.
+    public static bool StripsShowOn(string? page) => page == "command" || MarketNotice.IsPriceSurface(page);
+
+    // The consent question waits while another consent strip shows (one at a time), and for the
+    // rest of that page visit: it must not appear as a button just clicked goes away.
+    public static TelemetryStrip StripFor(bool? consent, bool isDemo, bool otherConsentSeenThisVisit,
         TelemetryState state, bool dismissedForThisState)
     {
         if (ShouldShowConsent(consent, isDemo))
-            return marketStripSeenThisVisit ? TelemetryStrip.None : TelemetryStrip.Consent;
+            return otherConsentSeenThisVisit ? TelemetryStrip.None : TelemetryStrip.Consent;
         return consent == true && !isDemo && !dismissedForThisState && ProblemStrip(state) is not null
             ? TelemetryStrip.Problem
             : TelemetryStrip.None;

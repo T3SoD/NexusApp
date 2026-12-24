@@ -456,7 +456,7 @@ public partial class MainWindow : Window
     {
         if (page == _activePage) return;
         _activePage = page;
-        _marketStripSeenThisVisit = false;
+        _otherConsentSeenThisVisit = false;
 
         PageCommand.Visibility    = page == "command"    ? Visibility.Visible : Visibility.Collapsed;
         PageScan.Visibility       = page == "scan"       ? Visibility.Visible : Visibility.Collapsed;
@@ -568,7 +568,7 @@ public partial class MainWindow : Window
         // "map" joins the list (B7): the MAP tab's TRADE layer is gated on exactly the same consent,
         // and until now it was the only gated surface that could not answer the question in place -
         // it just pointed at Settings while every sibling offered one click.
-        var show = _activePage is "scan" or "reference" or "workorders" or "trade" or "map"
+        var show = MarketNotice.IsPriceSurface(_activePage)
                    && MarketNotice.ShouldShowConsent(App.Settings.Current.MarketDataEnabled, AppPaths.IsDemoProfile);
         if (!show)
         {
@@ -618,7 +618,7 @@ public partial class MainWindow : Window
         MarketConsentHost.Content = Hud.NoticeStrip(MarketNotice.ConsentEyebrow, MarketNotice.ConsentBody,
                                                     new[] { enable, decline }, onDismiss: null);
         MarketConsentHost.Visibility = Visibility.Visible;
-        _marketStripSeenThisVisit = true;
+        _otherConsentSeenThisVisit = true;
         RefreshTelemetryStrip();
         // Both answers call RefreshCodexPrices, so answering "Turn on" while standing on the Codex
         // rebuilds the dossier with its price block as soon as a snapshot exists (a cached one
@@ -628,14 +628,15 @@ public partial class MainWindow : Window
     }
 
     // ── Game telemetry strips ────────────────────────────────────────────────
-    private bool _marketStripSeenThisVisit;   // cleared by SetActivePage
+    // A market or update consent strip showed during this page visit. Cleared by SetActivePage.
+    private bool _otherConsentSeenThisVisit;
     private bool _telemetryConsentLogged;
     private readonly HashSet<TelemetryState> _telemetryProblemsShown = new();       // logged once per state per app run
     private readonly HashSet<TelemetryState> _telemetryProblemsDismissed = new();   // for this app run only
 
     /// <summary>
     /// Fills or clears the telemetry strip host: the one-time consent question, or a problem that
-    /// the player must correct in the game. Same pages as the market data strip. Called at the end
+    /// the player must correct in the game. Operations and the market strip's pages. Called at the end
     /// of RefreshMarketConsent (so also on every page switch), on a connection state change and by
     /// the strip's own buttons. TelemetryNotice.StripFor holds the gate.
     /// </summary>
@@ -643,10 +644,16 @@ public partial class MainWindow : Window
     {
         if (TelemetryStripHost == null) return;
 
+        // Operations hosts its own update-check question (CommandPage). Read on arrival, so it
+        // still counts after the player answers it there.
+        if (_activePage == "command"
+            && UpdateNotice.ShouldShowConsentStrip(App.Settings.Current.UpdateCheckEnabled, AppPaths.IsDemoProfile))
+            _otherConsentSeenThisVisit = true;
+
         var state = App.Telemetry.State;
-        var choice = _activePage is "scan" or "reference" or "workorders" or "trade" or "map"
+        var choice = TelemetryNotice.StripsShowOn(_activePage)
             ? TelemetryNotice.StripFor(App.Settings.Current.TelemetryEnabled, AppPaths.IsDemoProfile,
-                  _marketStripSeenThisVisit, state, _telemetryProblemsDismissed.Contains(state))
+                  _otherConsentSeenThisVisit, state, _telemetryProblemsDismissed.Contains(state))
             : TelemetryStrip.None;
 
         if (choice == TelemetryStrip.Consent)

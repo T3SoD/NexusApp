@@ -50,6 +50,10 @@ internal static class MarketNotice
     public const string PillNoData = "no data";    // enabled, nothing fetched yet, nothing failed yet
     public const string PillTooltip = "Live market data from UEX. Click to open Settings.";
 
+    // The pages that show prices. The market consent strip shows on these and no others.
+    public static bool IsPriceSurface(string? page) =>
+        page is "scan" or "reference" or "workorders" or "trade" or "map";
+
     public static bool ShouldShowConsent(bool? enabled, bool isDemoProfile) => !isDemoProfile && enabled is null;
 
     public static string PatchTag(string gameVersion) => $"patch {gameVersion}";
