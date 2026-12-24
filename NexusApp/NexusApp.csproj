@@ -51,6 +51,14 @@
     <Protobuf Include="Telemetry\proto\**\*.proto" ProtoRoot="Telemetry\proto" GrpcServices="Client" />
   </ItemGroup>
 
+  <!-- The XAML pass compiles all code in a temporary project, which does not run the code
+       generation. Generate the client types first and pass them to that project. -->
+  <Target Name="AddTelemetryTypesToXamlPass" BeforeTargets="GenerateTemporaryTargetAssembly" DependsOnTargets="Protobuf_Compile">
+    <ItemGroup>
+      <_GeneratedCodeFiles Include="@(Protobuf_ExpectedOutputs)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Let the test project reach internal seams (e.g. Logger.WriteTo). -->
   <ItemGroup>
     <InternalsVisibleTo Include="NexusApp.Tests" />
