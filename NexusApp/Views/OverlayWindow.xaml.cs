@@ -234,6 +234,8 @@ public partial class OverlayWindow : Window
             if (IsTabPresented("stats")) FillHubLedgerValues();
         });
         if (App.Wallet != null) App.Wallet.Changed += _onWalletChanged;
+        // The wallet state can change with no new balance, so Wallet.Changed alone is not enough.
+        App.Telemetry.StateChanged += _onWalletChanged;
 
         // Live market prices on the scan cards: repaint the sell lines already on screen when a
         // fetch cycle publishes a new snapshot, instead of leaving an hour-old price up until the
@@ -2497,6 +2499,7 @@ public partial class OverlayWindow : Window
         App.Profit.Changed -= OnProfitChanged;
         App.GameLogFeed.SessionLiveChanged -= OnProfitSessionLiveChanged;
         if (App.Wallet != null) App.Wallet.Changed -= _onWalletChanged;
+        App.Telemetry.StateChanged -= _onWalletChanged;
         App.Market.Changed -= _onMarketChanged;
         App.Locations.Changed -= _onLocationChanged;
         App.ForegroundRelevanceChanged -= OnForegroundRelevanceChanged;
@@ -3865,18 +3868,19 @@ public partial class OverlayWindow : Window
         else
         {
             var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc,
-                                            DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                                            DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
             HubWalletValue.Text = w.Estimate is { } est ? ProfitDisplay.Format(est) + " aUEC"
                                                         : ProfitDisplay.NoneValue;
             HubWalletValue.Foreground = state switch
             {
-                WalletUiState.Current => (Brush)FindResource("GoldBrush"),
-                WalletUiState.Aging => (Brush)FindResource("AccentBrush"),
+                WalletUiState.Current or WalletUiState.Live => (Brush)FindResource("GoldBrush"),
+                WalletUiState.Aging or WalletUiState.Held => (Brush)FindResource("AccentBrush"),
+                WalletUiState.Waiting => dim,
                 WalletUiState.Impossible => (Brush)FindResource("DangerBrush"),
                 _ => dim,
             };
             HubWalletSub.Text = w.HasAnchor
-                ? WalletDisplay.Provenance(w.AnchorSource, w.AnchorUtc, DateTime.UtcNow)
+                ? WalletDisplay.Provenance(w.AnchorSource, w.AnchorUtc, DateTime.UtcNow, App.Telemetry.IsLive)
                 : WalletDisplay.CardHint;
         }
 
@@ -4250,7 +4254,7 @@ public partial class OverlayWindow : Window
         var state = w == null
             ? WalletUiState.NotSet
             : WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc,
-                                  DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                                  DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
         var dim = (Brush)FindResource("FgDimBrush");
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4261,8 +4265,9 @@ public partial class OverlayWindow : Window
             Width = 6, Height = 6,
             Fill = state switch
             {
-                WalletUiState.Current => (Brush)FindResource("OkBrush"),
-                WalletUiState.Aging => (Brush)FindResource("WarnBrush"),
+                WalletUiState.Current or WalletUiState.Live => (Brush)FindResource("OkBrush"),
+                WalletUiState.Aging or WalletUiState.Held => (Brush)FindResource("WarnBrush"),
+                WalletUiState.Waiting => dim,
                 WalletUiState.Impossible => (Brush)FindResource("DangerBrush"),
                 _ => dim,
             },
@@ -4279,8 +4284,9 @@ public partial class OverlayWindow : Window
             FontFamily = (FontFamily)FindResource("MonoFont"), FontSize = 13,
             Foreground = state switch
             {
-                WalletUiState.Current => (Brush)FindResource("FgBrush"),
-                WalletUiState.Aging => (Brush)FindResource("WarnBrush"),
+                WalletUiState.Current or WalletUiState.Live => (Brush)FindResource("FgBrush"),
+                WalletUiState.Aging or WalletUiState.Held => (Brush)FindResource("WarnBrush"),
+                WalletUiState.Waiting => dim,
                 WalletUiState.Impossible => (Brush)FindResource("DangerBrush"),
                 _ => dim,
             },
@@ -4676,7 +4682,7 @@ public partial class OverlayWindow : Window
         var wallet = App.Wallet;
         var walletState = wallet == null ? WalletUiState.NotSet
             : WalletDisplay.State(wallet.HasAnchor, wallet.Estimate, wallet.AnchorUtc,
-                                  DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                                  DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
         if (wallet != null && WalletBudgetChip.CanUse(walletState, wallet.Estimate))
         {
             budgetRow.Children.Add(OverlayTradePill("WALLET", _plannerBudget == (double?)wallet.Estimate!.Value,
@@ -4684,7 +4690,7 @@ public partial class OverlayWindow : Window
                 {
                     var w = App.Wallet;
                     if (w == null) return;
-                    var s = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc, DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                    var s = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc, DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
                     // No-op with no visual change when unusable (e.g. the estimate went stale in
                     // the gap between this render and the click landing) - the same fail-safe the
                     // desktop chip's own click handler re-checks.

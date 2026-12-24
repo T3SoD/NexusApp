@@ -142,6 +142,8 @@ public sealed partial class CommandPage : UserControl
         if (App.Profit != null) App.Profit.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible) Refresh(); });
         if (App.Wallet != null) App.Wallet.Changed += () => Dispatcher.BeginInvoke(() => { if (IsVisible) Refresh(); });
         App.GameLogFeed.SessionLiveChanged += _ => Dispatcher.BeginInvoke(() => { if (IsVisible) Refresh(); });
+        // The wallet state can change with no new balance, so Wallet.Changed alone is not enough.
+        App.Telemetry.StateChanged += () => Dispatcher.BeginInvoke(() => { if (IsVisible) Refresh(); });
 
         // REMAINING countdown (app review F11). Every other trigger on this page is a DATA change,
         // and a countdown has none - the number goes stale purely because time passed. So the

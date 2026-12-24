@@ -270,7 +270,7 @@ public sealed partial class TradePage
     private void RefreshWalletChip()
     {
         var w = App.Wallet;
-        var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc, DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+        var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc, DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
 
         if (!WalletBudgetChip.ShouldShow(state, w.Estimate, WalletBudgetOn))
         {

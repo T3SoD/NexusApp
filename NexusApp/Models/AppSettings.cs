@@ -177,6 +177,10 @@ public class AppSettings
     // service never touches the network.
     public bool? MarketDataEnabled { get; set; }
 
+    // Game telemetry consent: null = never asked, true/false = the standing choice. Off or
+    // unanswered means the telemetry service never connects.
+    public bool? TelemetryEnabled { get; set; }
+
     // UTC instant of the last completed market fetch cycle (success or failure). Null until
     // the first cycle ever runs. Drives the Settings status line.
     public DateTime? LastMarketFetchUtc { get; set; }

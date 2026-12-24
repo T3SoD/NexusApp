@@ -1,5 +1,6 @@
 using NexusApp.Models;
 using NexusApp.Services;
+using NexusApp.Services.Telemetry;
 using NexusApp.Views;
 using Xunit;
 
@@ -38,6 +39,66 @@ public class WalletDisplayTests
         Assert.Equal(WalletUiState.Aging, WalletDisplay.State(true, 100, atThreshold, Now, true));
         Assert.Equal(WalletUiState.Current,
             WalletDisplay.State(true, 100, atThreshold.AddSeconds(1), Now, true));
+    }
+
+    [Fact]
+    public void OrderOfStates()
+    {
+        var fresh = Now.AddMinutes(-2);
+        var old = Now.AddHours(-2);
+        foreach (var feed in Enum.GetValues<WalletFeed>())
+        {
+            Assert.Equal(WalletUiState.NotSet, WalletDisplay.State(false, null, null, Now, true, feed));
+            Assert.Equal(WalletUiState.Impossible, WalletDisplay.State(true, -5, fresh, Now, true, feed));
+            Assert.Equal(WalletUiState.Offline, WalletDisplay.State(true, 100, fresh, Now, false, feed));
+        }
+        Assert.Equal(WalletUiState.Live, WalletDisplay.State(true, 100, fresh, Now, true, WalletFeed.Live));
+        Assert.Equal(WalletUiState.Waiting, WalletDisplay.State(true, 100, old, Now, true, WalletFeed.Waiting));
+        Assert.Equal(WalletUiState.Held, WalletDisplay.State(true, 100, old, Now, true, WalletFeed.Held));
+        Assert.Equal(WalletUiState.Aging, WalletDisplay.State(true, 100, old, Now, true, WalletFeed.None));
+        Assert.Equal(WalletUiState.Current, WalletDisplay.State(true, 100, fresh, Now, true, WalletFeed.None));
+    }
+
+    [Fact]
+    public void LiveBeatsAging()
+        => Assert.Equal(WalletUiState.Live,
+            WalletDisplay.State(true, 100, Now.AddHours(-2), Now, true, WalletFeed.Live));
+
+    [Fact]
+    public void HeldIsNotOffline()
+    {
+        Assert.Equal(WalletUiState.Held,
+            WalletDisplay.State(true, 100, Now.AddMinutes(-1), Now, sessionLive: true, WalletFeed.Held));
+        Assert.Equal(WalletUiState.Offline,
+            WalletDisplay.State(true, 100, Now.AddMinutes(-1), Now, sessionLive: false, WalletFeed.Held));
+    }
+
+    [Fact]
+    public void Words()
+    {
+        Assert.Equal("LIVE", WalletDisplay.StateChipWord(WalletUiState.Live, "Telemetry"));
+        Assert.Equal("LAST KNOWN", WalletDisplay.StateChipWord(WalletUiState.Waiting, "Telemetry"));
+        Assert.Equal("LAST KNOWN", WalletDisplay.StateChipWord(WalletUiState.Held, "Telemetry"));
+        Assert.Equal("SCREEN READ", WalletDisplay.StateChipWord(WalletUiState.Current, "Ocr"));
+        Assert.Equal("TRACKING", WalletDisplay.StateChipWord(WalletUiState.Current, "Manual"));
+        Assert.Equal("TRACKING", WalletDisplay.StateChipWord(WalletUiState.Current, "Telemetry"));
+    }
+
+    [Fact]
+    public void OnlyLivePulses()
+    {
+        foreach (var state in Enum.GetValues<WalletUiState>())
+            Assert.Equal(state == WalletUiState.Live, WalletDisplay.Pulses(state));
+    }
+
+    [Fact]
+    public void ProvenanceForTelemetry()
+    {
+        var read = Now.AddSeconds(-40);
+        Assert.Equal("live from Star Citizen, moments ago",
+            WalletDisplay.Provenance("Telemetry", read, Now, live: true));
+        Assert.Equal("last read from Star Citizen moments ago",
+            WalletDisplay.Provenance("Telemetry", read, Now, live: false));
     }
 
     [Fact]

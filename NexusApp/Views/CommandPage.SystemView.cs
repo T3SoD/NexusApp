@@ -555,14 +555,15 @@ public sealed partial class CommandPage
         }
 
         var state = WalletDisplay.State(w.HasAnchor, w.Estimate, w.AnchorUtc,
-                                        DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                                        DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
         var value = new TextBlock
         {
             FontFamily = Mono, FontSize = 26, FontWeight = FontWeights.Bold,
             Foreground = state switch
             {
-                WalletUiState.Current => Br("GoldBrush"),
-                WalletUiState.Aging => Br("AccentBrush"),
+                WalletUiState.Current or WalletUiState.Live => Br("GoldBrush"),
+                WalletUiState.Aging or WalletUiState.Held => Br("AccentBrush"),
+                WalletUiState.Waiting => Br("FgDimBrush"),
                 WalletUiState.Impossible => Br("DangerBrush"),
                 _ => Br("FgDimBrush"),
             },
@@ -580,7 +581,7 @@ public sealed partial class CommandPage
         sp.Children.Add(value);
         sp.Children.Add(new TextBlock
         {
-            Text = w.HasAnchor ? WalletDisplay.Provenance(w.AnchorSource, w.AnchorUtc, DateTime.UtcNow)
+            Text = w.HasAnchor ? WalletDisplay.Provenance(w.AnchorSource, w.AnchorUtc, DateTime.UtcNow, App.Telemetry.IsLive)
                                : WalletDisplay.CardHint,
             FontFamily = Ui, FontSize = 11, Foreground = Br("FgDimBrush"),
             Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap,

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using NexusApp.Services;
 using NexusApp.Services.Map;
+using NexusApp.Services.Telemetry;
 
 namespace NexusApp;
 
@@ -49,6 +50,9 @@ public partial class App : Application
     public static WalletOcrService WalletOcr { get; private set; } = null!;
     public static WalletCapture WalletCap { get; private set; } = null!;
     public static WalletTracker Wallet { get; private set; } = null!;
+
+    // Read-only connection to the telemetry service of the game: connection state and aUEC balance.
+    public static TelemetryService Telemetry { get; private set; } = null!;
     public static AutoLoadTracker AutoLoad { get; private set; } = null!;
 
     // Accepted-route matching (trade/cargo fusion spec 2026-08-09, task D3): binds a matched buy or
@@ -444,6 +448,19 @@ public partial class App : Application
         Locations = new LocationTracker(GameLogFeed);
         Profit = new ProfitTracker(GameLogFeed);
         Wallet = new WalletTracker(Profit, GameLogFeed);
+        // Created before the feed starts, so that its Game.log subscription sees every line.
+        Telemetry = new TelemetryService(
+            consent: () => Settings.Current.TelemetryEnabled,
+            isDemo: () => AppPaths.IsDemoProfile,
+            gameRunning: () => GameLogFeed.IsSessionLive,
+            buildRoot: () => string.IsNullOrEmpty(GameLogFeed.Path) ? null : System.IO.Path.GetDirectoryName(GameLogFeed.Path),
+            feed: GameLogFeed);
+        // The balance subscription comes first: the wallet must hold the value before it is told that
+        // the feed is live.
+        Telemetry.BalanceChanged += (balance, utc, first) => Wallet.OnTrustedBalance(balance, utc, first);
+        Telemetry.StateChanged += () => Wallet.SetTrustedLive(Telemetry.IsLive);
+        Telemetry.Start();
+        Logger.Info("[TEL] service created");
         AutoLoad = new AutoLoadTracker(Profit);
         // Kiosk box sizes (2026-08-10): the planner snaps trips to what a terminal can actually
         // sell, and UEX ships one container_sizes list per commodity that does not vary by
@@ -509,7 +526,8 @@ public partial class App : Application
         if (Settings.Current.WalletRegion is { } wor) WalletOcr.SetRegion(wor.X, wor.Y, wor.Width, wor.Height);
         WalletCap = new WalletCapture(GameLogFeed,
             capture: () => WalletOcr.ScanRegionTextAsync(),
-            canCapture: () => Settings.Current.WalletOcrEnabled && WalletOcr.HasRegion && IsForegroundRelevant,
+            canCapture: () => Settings.Current.WalletOcrEnabled && WalletOcr.HasRegion && IsForegroundRelevant
+                && !Telemetry.IsLive,
             currentEstimate: () => Wallet.Estimate);
         WalletCap.BalanceCaptured += (balance, triggerUtc, captureUtc) =>
             Wallet.OnBalanceCaptured(balance, triggerUtc, captureUtc);
@@ -620,6 +638,7 @@ public partial class App : Application
         Hauls?.Dispose();
         Shards?.Dispose();
         Locations?.Dispose();
+        Telemetry?.Dispose();   // before Wallet: it feeds it
         Wallet?.Dispose();   // before Profit: it reads the ledger and hangs off Profit.Changed
         AcceptedRoutes?.Dispose();   // before Profit: it hangs off Profit.TransactionParsed
         Profit?.Dispose();

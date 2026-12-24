@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NexusApp.Models;
 using NexusApp.Services;
+using NexusApp.Services.Telemetry;
 
 namespace NexusApp.Views;
 
@@ -18,31 +19,43 @@ internal static class WalletDisplay
     internal const string UntrackedWhere = "outside commodity trading";
     internal const string UntrackedBadge = "UNTRACKED";
 
-    // Mock derivation order: no anchor, then a provably wrong number (red, never clamped), then
-    // offline dimming, then age, then healthy.
+    internal const string LiveEditorNote = "The balance comes from Star Citizen while telemetry is live.";
+
+    // Order of the states: no anchor, then a provably wrong number (red, never clamped), then
+    // offline dimming, then what the telemetry feed says, then age, then healthy.
     internal static WalletUiState State(bool hasAnchor, long? estimate, DateTime? anchorUtc,
-                                        DateTime nowUtc, bool sessionLive)
+                                        DateTime nowUtc, bool sessionLive, WalletFeed feed = WalletFeed.None)
     {
         if (!hasAnchor) return WalletUiState.NotSet;
         if (estimate is < 0) return WalletUiState.Impossible;
         if (!sessionLive) return WalletUiState.Offline;
+        if (feed == WalletFeed.Live) return WalletUiState.Live;
+        if (feed == WalletFeed.Waiting) return WalletUiState.Waiting;
+        if (feed == WalletFeed.Held) return WalletUiState.Held;
         if (anchorUtc is { } a && nowUtc - a >= WalletTracker.AgingThreshold) return WalletUiState.Aging;
         return WalletUiState.Current;
     }
 
-    internal static string StateChipWord(WalletUiState state) => state switch
+    internal static string StateChipWord(WalletUiState state, string? source = null) => state switch
     {
         WalletUiState.NotSet => "NOT SET",
         WalletUiState.Impossible => "IMPOSSIBLE",
         WalletUiState.Offline => "GAME OFFLINE",
         WalletUiState.Aging => "AGING",
-        _ => "TRACKING",
+        WalletUiState.Live => "LIVE",
+        WalletUiState.Waiting or WalletUiState.Held => "LAST KNOWN",
+        _ => source == "Ocr" ? "SCREEN READ" : "TRACKING",
     };
 
-    internal static string Provenance(string? source, DateTime? anchorUtc, DateTime nowUtc)
+    // A pulsing dot means that the number arrives from the game now, so only Live pulses.
+    internal static bool Pulses(WalletUiState state) => state == WalletUiState.Live;
+
+    internal static string Provenance(string? source, DateTime? anchorUtc, DateTime nowUtc, bool live = false)
     {
         if (source is null || anchorUtc is null) return SetupHint;
         var age = AgeText(nowUtc - anchorUtc.Value);
+        if (source == "Telemetry")
+            return live ? $"live from Star Citizen, {age} ago" : $"last read from Star Citizen {age} ago";
         return source == "Manual" ? $"manual entry, {age} ago" : $"captured from mobiGlas {age} ago";
     }
 
@@ -109,4 +122,4 @@ internal static class WalletDisplay
 
 // Public, not internal: xunit test methods are public and CS0051 forbids an internal type in
 // their signatures, the same reason ProfitState is public.
-public enum WalletUiState { NotSet, Current, Aging, Impossible, Offline }
+public enum WalletUiState { NotSet, Current, Aging, Impossible, Offline, Live, Waiting, Held }

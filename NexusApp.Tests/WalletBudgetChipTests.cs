@@ -20,6 +20,14 @@ public class WalletBudgetChipTests
     public void CanUse_TrueForUsableStatesWithAPositiveEstimate(WalletUiState state)
         => Assert.True(WalletBudgetChip.CanUse(state, 1_284_102));
 
+    // A telemetry balance is a real number in every state, so the budget control must not vanish.
+    [Theory]
+    [InlineData(WalletUiState.Live)]
+    [InlineData(WalletUiState.Waiting)]
+    [InlineData(WalletUiState.Held)]
+    public void CanUse_TrueForTelemetryStates(WalletUiState state)
+        => Assert.True(WalletBudgetChip.CanUse(state, 1_284_102));
+
     [Fact]
     public void CanUse_FalseForNotSet()
         => Assert.False(WalletBudgetChip.CanUse(WalletUiState.NotSet, 1_284_102));

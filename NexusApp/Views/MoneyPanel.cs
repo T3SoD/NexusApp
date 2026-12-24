@@ -65,6 +65,8 @@ public sealed class MoneyPanel : UserControl
         // fires on process flips even while the log monitor is stopped, per TradePage's own ORIGIN
         // chip ruling, 2026-08-04, on the same feed), so it repaints on the same flips.
         App.GameLog.StateChanged += () => Dispatcher.BeginInvoke(() => { if (IsVisible) RefreshProfitSurfaces(); });
+        // The wallet state can change with no new balance, so Wallet.Changed alone is not enough.
+        App.Telemetry.StateChanged += () => Dispatcher.BeginInvoke(() => { if (IsVisible) RefreshProfitSurfaces(); });
     }
 
     /// <summary>Called by HaulingPage.Refresh() on every visit, so a settlement, a capture or a
@@ -565,7 +567,7 @@ public sealed class MoneyPanel : UserControl
     {
         var wallet = App.Wallet;
         var state = WalletDisplay.State(wallet.HasAnchor, wallet.Estimate, wallet.AnchorUtc,
-                                        DateTime.UtcNow, App.GameLogFeed.IsSessionLive);
+                                        DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
 
         // Conversion bar first (spec 2026-08-09 section 4): where the money IS, before the wallet
         // detail explains one third of it. The desktop has room for every segment, unlike the 320px
@@ -611,7 +613,7 @@ public sealed class MoneyPanel : UserControl
             BorderBrush = WalletStateBorder(state),
             Child = new TextBlock
             {
-                Text = WalletDisplay.StateChipWord(state), FontFamily = Hud.Font("UiFont"),
+                Text = WalletDisplay.StateChipWord(state, wallet.AnchorSource), FontFamily = Hud.Font("UiFont"),
                 FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = WalletStateBrush(state),
             },
         };
@@ -640,27 +642,42 @@ public sealed class MoneyPanel : UserControl
         _profitBody.Children.Add(bigRow);
 
         // Provenance and the editor affordance on one line; the editor itself unfolds below.
-        var provRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
+        var provRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0) };
         provRow.Children.Add(new TextBlock
         {
-            Text = WalletDisplay.Provenance(wallet.AnchorSource, wallet.AnchorUtc, DateTime.UtcNow),
+            Text = WalletDisplay.Provenance(wallet.AnchorSource, wallet.AnchorUtc, DateTime.UtcNow, App.Telemetry.IsLive),
             FontFamily = Hud.Font("UiFont"), FontSize = 11.5, Foreground = Hud.Br("FgDimBrush"),
             TextWrapping = TextWrapping.Wrap, MaxWidth = 420, VerticalAlignment = VerticalAlignment.Center,
         });
-        var editLink = new TextBlock
+        // While the balance arrives from the game, a typed balance has no effect to offer.
+        if (state == WalletUiState.Live)
         {
-            Text = wallet.HasAnchor ? "RE-ANCHOR" : "SET BALANCE",
-            FontFamily = Hud.Font("UiFont"), FontSize = 10, FontWeight = FontWeights.Bold,
-            Foreground = Hud.Br("AccentBrush"), Margin = new Thickness(14, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
-        };
-        editLink.MouseLeftButtonUp += (_, _) =>
+            _walletEditorOpen = false;
+            provRow.Children.Add(new TextBlock
+            {
+                Text = WalletDisplay.LiveEditorNote,
+                FontFamily = Hud.Font("UiFont"), FontSize = 11.5, Foreground = Hud.Br("FgDimBrush"),
+                TextWrapping = TextWrapping.Wrap, MaxWidth = 420, Margin = new Thickness(14, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        else
         {
-            _walletEditorOpen = !_walletEditorOpen;
-            InteractionLog.Click("Wallet set balance", editLink);
-            RebuildProfitPanel(entrance: false);
-        };
-        provRow.Children.Add(editLink);
+            var editLink = new TextBlock
+            {
+                Text = wallet.HasAnchor ? "RE-ANCHOR" : "SET BALANCE",
+                FontFamily = Hud.Font("UiFont"), FontSize = 10, FontWeight = FontWeights.Bold,
+                Foreground = Hud.Br("AccentBrush"), Margin = new Thickness(14, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
+            };
+            editLink.MouseLeftButtonUp += (_, _) =>
+            {
+                _walletEditorOpen = !_walletEditorOpen;
+                InteractionLog.Click("Wallet set balance", editLink);
+                RebuildProfitPanel(entrance: false);
+            };
+            provRow.Children.Add(editLink);
+        }
         _profitBody.Children.Add(provRow);
 
         if (_walletEditorOpen) _profitBody.Children.Add(BuildWalletEditor());
@@ -675,16 +692,18 @@ public sealed class MoneyPanel : UserControl
 
     private static Brush WalletValueBrush(WalletUiState state) => state switch
     {
-        WalletUiState.Current => Hud.Br("FgBrush"),
-        WalletUiState.Aging => Hud.Br("AccentBrush"),
+        WalletUiState.Current or WalletUiState.Live => Hud.Br("FgBrush"),
+        WalletUiState.Aging or WalletUiState.Held => Hud.Br("AccentBrush"),
+        WalletUiState.Waiting => Hud.Br("FgDimBrush"),
         WalletUiState.Impossible => Hud.Br("DangerBrush"),
         _ => Hud.Br("FgDimBrush"),
     };
 
     private static Brush WalletStateBrush(WalletUiState state) => state switch
     {
-        WalletUiState.Current => Hud.Br("OkBrush"),
-        WalletUiState.Aging => Hud.Br("AccentBrush"),
+        WalletUiState.Current or WalletUiState.Live => Hud.Br("OkBrush"),
+        WalletUiState.Aging or WalletUiState.Held => Hud.Br("AccentBrush"),
+        WalletUiState.Waiting => Hud.Br("FgDimBrush"),
         WalletUiState.Impossible => Hud.Br("DangerBrush"),
         _ => Hud.Br("FgDimBrush"),
     };
@@ -693,8 +712,9 @@ public sealed class MoneyPanel : UserControl
     // impossible rgba(255,107,107,0.5); dim states ride the shared nav border.
     private static Brush WalletStateBorder(WalletUiState state) => state switch
     {
-        WalletUiState.Current => new SolidColorBrush(Color.FromArgb(0x6B, 0x66, 0xE6, 0xA6)),
-        WalletUiState.Aging => new SolidColorBrush(Color.FromArgb(0x6B, 0xFF, 0xB2, 0x3E)),
+        WalletUiState.Current or WalletUiState.Live => new SolidColorBrush(Color.FromArgb(0x6B, 0x66, 0xE6, 0xA6)),
+        WalletUiState.Aging or WalletUiState.Held => new SolidColorBrush(Color.FromArgb(0x6B, 0xFF, 0xB2, 0x3E)),
+        WalletUiState.Waiting => Hud.Br("NavBorderBrush"),
         WalletUiState.Impossible => new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0x6B, 0x6B)),
         _ => Hud.Br("NavBorderBrush"),
     };

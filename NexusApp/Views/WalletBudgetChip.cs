@@ -7,10 +7,11 @@ namespace NexusApp.Views;
 internal static class WalletBudgetChip
 {
     // Whether the wallet estimate is usable as a budget. NotSet has no number and Impossible is
-    // negative; Aging and Offline are staleness signals, not wrongness, so they still fill.
+    // negative; Aging, Offline, Waiting and Held are staleness signals, not wrongness, so they still fill.
     public static bool CanUse(WalletUiState state, long? estimate) =>
         estimate is { } e && e > 0 &&
-        (state == WalletUiState.Current || state == WalletUiState.Aging || state == WalletUiState.Offline);
+        (state is WalletUiState.Current or WalletUiState.Aging or WalletUiState.Offline
+            or WalletUiState.Live or WalletUiState.Waiting or WalletUiState.Held);
 
     // "USE WALLET: 1,284,102", or null when CanUse is false.
     public static string? Label(WalletUiState state, long? estimate) =>
