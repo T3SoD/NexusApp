@@ -107,9 +107,8 @@ public sealed class WalletCapture : IDisposable
                 }
 
                 var value = text is null ? null : WalletOcrTrigger.ExtractBalance(text);
-                // Raw text goes to nexus.log on purpose: this IS the live-calibration record
-                // (spec section 7). Values never reach the diagnostic snapshot.
-                Logger.Info($"[WALLET] grab {grab}: \"{Clean(text)}\" -> {(value?.ToString() ?? "none")}");
+                // No screen text or value here: nexus.log ships whole in the diagnostic snapshot.
+                Logger.Info($"[WALLET] grab {grab}: {(value is null ? "none" : "read")}");
 
                 if (value is not null)
                 {
@@ -151,13 +150,6 @@ public sealed class WalletCapture : IDisposable
     {
         LastOutcome = outcome;
         Logger.Info($"[WALLET] burst {outcome}");
-    }
-
-    private static string Clean(string? text)
-    {
-        if (string.IsNullOrEmpty(text)) return "";
-        var flat = text.Replace('\r', ' ').Replace('\n', ' ');
-        return flat.Length <= 60 ? flat : flat.Substring(0, 60);
     }
 
     public void Dispose() => _sub?.Dispose();

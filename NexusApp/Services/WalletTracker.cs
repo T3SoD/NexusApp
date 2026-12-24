@@ -106,7 +106,7 @@ public sealed class WalletTracker : IDisposable
         ch.Anchor = balance;
         ch.AnchorUtc = anchorUtc;
         ch.Source = "Manual";
-        Logger.Info($"[WALLET] manual balance set: {balance}");
+        Logger.Info("[WALLET] manual balance set");
         QueueFlush();
     }
 
@@ -149,9 +149,9 @@ public sealed class WalletTracker : IDisposable
             var label = unexplained > 0 ? CompletionLabel(ch.AnchorUtc, captureUtc) : null;
             ch.Untracked.Add(new UntrackedEntry { Utc = captureUtc, Amount = unexplained, Label = label });
             while (ch.Untracked.Count > WalletStore.UntrackedCap) ch.Untracked.RemoveAt(0);
-            Logger.Info($"[WALLET] reconcile recorded {(unexplained > 0 ? "income" : "purchase")} {unexplained}");
+            Logger.Info($"[WALLET] reconcile recorded {(unexplained > 0 ? "income" : "purchase")}");
             if (label is not null) Logger.Info($"[WALLET] income attributed: \"{label}\"");
-            if (unexplained < 0) Logger.Info($"[WALLET] residual after purchases {unexplained}");
+            if (unexplained < 0) Logger.Info("[WALLET] residual after purchases");
 
             // An over-counted purchase (a refusal we never saw, a phantom buy line) can push
             // unexplained positive even though the money never actually came in, and land in the
@@ -159,7 +159,7 @@ public sealed class WalletTracker : IDisposable
             // behaviour; it only makes the failure mode visible in the log.
             var purchaseDelta = _profit.Purchases.SettledDeltaBetween(ch.AnchorUtc, captureUtc);
             if (unexplained > 0 && purchaseDelta != 0)
-                Logger.Info($"[WALLET] positive residual with purchases in window {unexplained}");
+                Logger.Info("[WALLET] positive residual with purchases in window");
         }
         else
         {
