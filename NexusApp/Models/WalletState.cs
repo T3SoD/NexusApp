@@ -25,7 +25,7 @@ public sealed class WalletChannelState
     public GameChannel Channel { get; set; }
     public long Anchor { get; set; }
     public DateTime AnchorUtc { get; set; }
-    public string Source { get; set; } = "Ocr"; // "Ocr" | "Manual"
+    public string Source { get; set; } = "Ocr"; // "Ocr" | "Manual" | "Telemetry"
     public List<UntrackedEntry> Untracked { get; set; } = new();
 }
 

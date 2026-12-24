@@ -1,11 +1,12 @@
 using System.Globalization;
 using NexusApp.Models;
+using NexusApp.Views;
 
 namespace NexusApp.Services;
 
-// The wallet brain (spec sections 4 and 11). Holds the per-channel anchor (last trusted balance,
-// OCR capture or manual entry) and derives the live estimate: anchor plus the profit tracker's
-// unvoided settlements after the anchor instant. On every confirmed capture it reconciles: a
+// The wallet brain (spec sections 4 and 11). Holds the per-channel anchor (last trusted balance:
+// telemetry value, OCR capture or manual entry) and derives the live estimate: anchor plus the
+// profit tracker's unvoided settlements after the anchor instant. On every confirmed capture it reconciles: a
 // delta the ledger cannot explain becomes an Untracked Income / Untracked Purchase row. Those
 // rows are wallet-layer artifacts: they persist in wallet.json (a Game.log replay cannot
 // regenerate them) and they NEVER count into any profit figure. Mirrors ProfitTracker's
@@ -30,6 +31,11 @@ public sealed class WalletTracker : IDisposable
     // sessions cannot be attributed anyway.
     public const int CompletionMemory = 64;
 
+    // How long a trusted balance waits before it is compared with the ledger. Game.log is polled, so
+    // the line that explains a change can be read after the change itself; comparing at once would
+    // add a false untracked row beside the real purchase.
+    public static readonly TimeSpan TrustedSettleDelay = TimeSpan.FromSeconds(3);
+
     private readonly ProfitTracker _profit;
     private readonly GameLogFeed _feed;
     private readonly bool _ownsFeed;
@@ -37,10 +43,28 @@ public sealed class WalletTracker : IDisposable
     private readonly string _walletPath;
     private readonly Func<GameChannel> _channel;
     private readonly Action<Action>? _flushScheduler;
+    private readonly Action<TimeSpan, Action> _trustedScheduler;
     private readonly WalletState _state;
     private string? _feedPath;
     private DateTime? _sessionStartUtc;
     private bool _flushPending;
+
+    // Newest telemetry balance per channel, so one channel's value is never shown for another.
+    private readonly Dictionary<GameChannel, long> _feedValues = new();
+    private bool _trustedLive;
+
+    // Trusted changes that wait for their reconcile. A change taken off the list is dropped when its
+    // delay ends. UI thread only.
+    private readonly List<TrustedChange> _pendingTrusted = new();
+
+    // A class, not a record: two changes with equal values are still two changes.
+    private sealed class TrustedChange
+    {
+        public required WalletChannelState Wallet { get; init; }
+        public required long Balance { get; init; }
+        public required DateTime Utc { get; init; }
+        public required bool First { get; init; }
+    }
 
     // Feed thread writes, the burst task reads at reconcile time; the lock covers both.
     private readonly object _completionsLock = new();
@@ -49,7 +73,8 @@ public sealed class WalletTracker : IDisposable
     public event Action? Changed;
 
     public WalletTracker(ProfitTracker profit, GameLogFeed? feed = null, string? walletPath = null,
-                         Func<GameChannel>? channel = null, Action<Action>? flushScheduler = null)
+                         Func<GameChannel>? channel = null, Action<Action>? flushScheduler = null,
+                         Action<TimeSpan, Action>? trustedScheduler = null)
     {
         _profit = profit;
         _feed = feed ?? new GameLogFeed();
@@ -57,6 +82,7 @@ public sealed class WalletTracker : IDisposable
         _walletPath = walletPath ?? WalletStore.DefaultPath;
         _channel = channel ?? (() => _feed.ActiveChannel);
         _flushScheduler = flushScheduler;
+        _trustedScheduler = trustedScheduler ?? RunAfter;
         _feedPath = string.IsNullOrEmpty(_feed.Path) ? null : _feed.Path;
         _state = WalletStore.Load(_walletPath, out var reason) ?? new WalletState();
         if (reason is not null) Logger.Info($"[WALLET] starting fresh wallet state: {reason}");
@@ -69,12 +95,14 @@ public sealed class WalletTracker : IDisposable
     public string? AnchorSource => Current()?.Source;
     public DateTime? SessionStartUtc => _sessionStartUtc;
 
-    /// <summary>Anchor plus every unvoided post-anchor settlement; null until an anchor exists.
+    /// <summary>While the feed is live, its newest value for the active channel. Otherwise the anchor
+    /// plus every unvoided post-anchor settlement; null until an anchor exists.
     /// Negative stands: it is the design's own self-check (never clamp).</summary>
     public long? Estimate
     {
         get
         {
+            if (_trustedLive && _feedValues.TryGetValue(_channel(), out var feedValue)) return feedValue;
             var ch = Current();
             if (ch is null) return null;
             return ch.Anchor + LedgerDeltaBetween(ch.AnchorUtc, DateTime.MaxValue);
@@ -106,6 +134,7 @@ public sealed class WalletTracker : IDisposable
         ch.Anchor = balance;
         ch.AnchorUtc = anchorUtc;
         ch.Source = "Manual";
+        _pendingTrusted.RemoveAll(p => p.Wallet == ch);   // the typed balance is newer than any of them
         Logger.Info("[WALLET] manual balance set");
         QueueFlush();
     }
@@ -170,6 +199,106 @@ public sealed class WalletTracker : IDisposable
         ch.AnchorUtc = captureUtc;
         ch.Source = "Ocr";
         QueueFlush();
+    }
+
+    /// <summary>A balance read from the game's own telemetry, exact by definition. It is shown at once
+    /// while the feed is live, and compared with the ledger after TrustedSettleDelay. The first value of
+    /// a channel becomes its anchor at once, because a first anchor never adds a row. firstOfConnection
+    /// marks a value that follows a break in the feed. 0 means unknown and is ignored. Call it on the
+    /// UI thread, on change only: each reconcile saves the wallet file.</summary>
+    public void OnTrustedBalance(long balance, DateTime utc, bool firstOfConnection)
+    {
+        if (balance == 0) return;
+        _feedValues[_channel()] = balance;
+        if (Current() is { } ch)
+        {
+            var change = new TrustedChange { Wallet = ch, Balance = balance, Utc = utc, First = firstOfConnection };
+            _pendingTrusted.Add(change);
+            _trustedScheduler(TrustedSettleDelay, () => ReconcileTrusted(change));
+        }
+        else
+        {
+            Logger.Info("[WALLET] trusted reconcile first anchor");
+            AnchorTrusted(CurrentOrCreate(), balance, utc);
+        }
+        if (_trustedLive) Changed?.Invoke();
+    }
+
+    /// <summary>True while the feed is live: Estimate then shows the newest feed value instead of the
+    /// anchor plus the ledger.</summary>
+    public void SetTrustedLive(bool live)
+    {
+        if (_trustedLive == live) return;
+        _trustedLive = live;
+        Changed?.Invoke();
+    }
+
+    // The value is exact, so the partial-read check does not apply, and the delay already covers a log
+    // line that arrives late, so the race guard does not apply either.
+    private void ReconcileTrusted(TrustedChange change)
+    {
+        if (!_pendingTrusted.Remove(change))
+        {
+            Logger.Info("[WALLET] trusted reconcile dropped (balance typed)");
+            return;
+        }
+
+        var (ch, balance, utc, first) = (change.Wallet, change.Balance, change.Utc, change.First);
+        if (_channel() != ch.Channel)
+        {
+            Logger.Info("[WALLET] trusted reconcile dropped (channel changed)");
+            return;
+        }
+
+        // A screen capture moved the anchor past this change during the delay. The newer anchor already
+        // contains it, so comparing would add a false row and move the anchor back.
+        if (utc <= ch.AnchorUtc)
+        {
+            Logger.Info("[WALLET] trusted reconcile dropped (older than the anchor)");
+            return;
+        }
+
+        var unexplained = balance - (ch.Anchor + LedgerDeltaBetween(ch.AnchorUtc, utc));
+        if (unexplained == 0)
+        {
+            Logger.Info("[WALLET] trusted reconcile none");
+        }
+        else
+        {
+            // After a break the difference can hold any number of events, so the row says how long
+            // the break was and never names a contract.
+            var label = first ? $"Since the last reading, {WalletDisplay.AgeText(utc - ch.AnchorUtc)} ago"
+                      : unexplained > 0 ? CompletionLabel(ch.AnchorUtc, utc)
+                      : null;
+            ch.Untracked.Add(new UntrackedEntry { Utc = utc, Amount = unexplained, Label = label });
+            while (ch.Untracked.Count > WalletStore.UntrackedCap) ch.Untracked.RemoveAt(0);
+            Logger.Info("[WALLET] trusted reconcile "
+                + (first ? "gap" : unexplained > 0 ? "recorded income" : "recorded purchase"));
+        }
+        AnchorTrusted(ch, balance, utc);
+    }
+
+    private void AnchorTrusted(WalletChannelState ch, long balance, DateTime utc)
+    {
+        ch.Anchor = balance;
+        ch.AnchorUtc = utc;
+        ch.Source = "Telemetry";
+        QueueFlush();
+    }
+
+    // Timers with the same delay fire in the order they were started, so changes reconcile in arrival
+    // order.
+    private static void RunAfter(TimeSpan delay, Action action)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null) { action(); return; }
+        _ = new System.Windows.Threading.DispatcherTimer(delay,
+            System.Windows.Threading.DispatcherPriority.Background,
+            (sender, _) =>
+            {
+                ((System.Windows.Threading.DispatcherTimer)sender!).Stop();
+                action();
+            }, dispatcher);
     }
 
     private static bool IsStrictDigitPrefix(long value, long reference)
