@@ -48,6 +48,7 @@ public partial class App : Application
     // configured wallet region; a confirmed balance re-anchors the wallet tracker, which owns the
     // estimate and the untracked delta rows.
     public static WalletOcrService WalletOcr { get; private set; } = null!;
+    public static bool WalletScreenReaderReady => Settings.Current.WalletOcrEnabled && WalletOcr.HasRegion;
     public static WalletCapture WalletCap { get; private set; } = null!;
     public static WalletTracker Wallet { get; private set; } = null!;
 
@@ -526,7 +527,7 @@ public partial class App : Application
         if (Settings.Current.WalletRegion is { } wor) WalletOcr.SetRegion(wor.X, wor.Y, wor.Width, wor.Height);
         WalletCap = new WalletCapture(GameLogFeed,
             capture: () => WalletOcr.ScanRegionTextAsync(),
-            canCapture: () => Settings.Current.WalletOcrEnabled && WalletOcr.HasRegion && IsForegroundRelevant
+            canCapture: () => WalletScreenReaderReady && IsForegroundRelevant
                 && !Telemetry.IsLive,
             currentEstimate: () => Wallet.Estimate);
         WalletCap.BalanceCaptured += (balance, triggerUtc, captureUtc) =>

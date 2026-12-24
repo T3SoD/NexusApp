@@ -50,6 +50,27 @@ internal static class WalletDisplay
     // A pulsing dot means that the number arrives from the game now, so only Live pulses.
     internal static bool Pulses(WalletUiState state) => state == WalletUiState.Live;
 
+    // The header chip's dot names the best balance source that works now, not the wallet state.
+    // The pulse follows the same tone, so the colour and the pulse cannot disagree.
+    internal static WalletDotTone DotTone(bool live, bool screenReaderReady) =>
+        live ? WalletDotTone.Live
+        : screenReaderReady ? WalletDotTone.ScreenReader
+        : WalletDotTone.None;
+
+    internal static bool Pulses(WalletDotTone tone) => tone == WalletDotTone.Live;
+
+    internal const string LiveSourceText = "Source: live data from Star Citizen";
+    internal const string ScreenReaderSourceText = "Source: screen reader";
+    internal const string NoSourceText = "Source: typed balance and Game.log only";
+
+    // The tooltip says in words what the dot says in colour.
+    internal static string DotSourceText(WalletDotTone tone) => tone switch
+    {
+        WalletDotTone.Live => LiveSourceText,
+        WalletDotTone.ScreenReader => ScreenReaderSourceText,
+        _ => NoSourceText,
+    };
+
     internal static string Provenance(string? source, DateTime? anchorUtc, DateTime nowUtc, bool live = false)
     {
         // While live, the number on screen is the feed value, whatever set the anchor.
@@ -124,3 +145,5 @@ internal static class WalletDisplay
 // Public, not internal: xunit test methods are public and CS0051 forbids an internal type in
 // their signatures, the same reason ProfitState is public.
 public enum WalletUiState { NotSet, Current, Aging, Impossible, Offline, Live, Waiting, Held }
+
+public enum WalletDotTone { Live, ScreenReader, None }

@@ -998,11 +998,12 @@ public partial class MainWindow : Window
 
     private System.Windows.Threading.DispatcherTimer? _scanChipTimer;
     // WALLET telemetry chip (2026-08-06: replaces AUTO-SCAN in the strip; the combined
-    // scanner state lives on in the overlay HUB rail). Dot and value follow the wallet state:
-    // green live or tracking (the dot breathes only while live), amber aging or held, red
-    // impossible, dim not-set/offline/waiting. The value is the exact estimate; money never wears cyan. Refreshed on the
-    // light 1.5s timer (the AGING boundary raises no event) plus Wallet.Changed for instant
-    // capture flips.
+    // scanner state lives on in the overlay HUB rail). The dot follows the balance source: green
+    // and breathing while live data is live, amber when the screen reader is set up, red when
+    // neither is. The value follows the wallet state: plain while live or tracking, amber aging or
+    // held, red impossible, dim not-set/offline/waiting. It is the exact estimate; money never
+    // wears cyan. Refreshed on the light 1.5s timer (the AGING boundary and the screen reader
+    // settings raise no event) plus Wallet.Changed for instant capture flips.
     private readonly BalanceRoll _walletRoll = new();
 
     private void UpdateWalletChip()
@@ -1013,26 +1014,25 @@ public partial class MainWindow : Window
                                         DateTime.UtcNow, App.GameLogFeed.IsSessionLive, App.Telemetry.WalletFeed);
         _walletRoll.Show(w.Estimate, WalletChipText, v => WalletChipText.Text = WalletDisplay.HeaderValue(v));
         var dim = (System.Windows.Media.Brush)FindResource("FgDimBrush");
-        var brush = state switch
+        var tone = WalletDisplay.DotTone(App.Telemetry.IsLive, App.WalletScreenReaderReady);
+        WalletDot.Fill = tone switch
         {
-            WalletUiState.Current or WalletUiState.Live => _chipOkBrush,
-            WalletUiState.Aging or WalletUiState.Held => _chipWarnBrush,
-            WalletUiState.Waiting => dim,
-            WalletUiState.Impossible => (System.Windows.Media.Brush)FindResource("DangerBrush"),
-            _ => dim,
+            WalletDotTone.Live => _chipOkBrush,
+            WalletDotTone.ScreenReader => _chipWarnBrush,
+            _ => _chipDangerBrush,
         };
-        WalletDot.Fill = brush;
         WalletChipText.Foreground = state switch
         {
             WalletUiState.Current or WalletUiState.Live => (System.Windows.Media.Brush)FindResource("FgBrush"),
-            WalletUiState.NotSet or WalletUiState.Offline or WalletUiState.Waiting => dim,
-            WalletUiState.Held => _chipWarnBrush,
-            _ => brush,
+            WalletUiState.Aging or WalletUiState.Held => _chipWarnBrush,
+            WalletUiState.Impossible => _chipDangerBrush,
+            _ => dim,
         };
-        WalletChip.ToolTip = w.HasAnchor
+        var provenance = w.HasAnchor
             ? WalletDisplay.Provenance(w.AnchorSource, w.AnchorUtc, DateTime.UtcNow, App.Telemetry.IsLive)
             : WalletDisplay.CardHint;
-        Hud.PulseDot(WalletDot, WalletDisplay.Pulses(state));
+        WalletChip.ToolTip = provenance + "\n" + WalletDisplay.DotSourceText(tone);
+        Hud.PulseDot(WalletDot, WalletDisplay.Pulses(tone));
     }
 
     // The pill is a shortcut to the surface that explains it: mouse only, like every other control.

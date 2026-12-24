@@ -4259,7 +4259,7 @@ public partial class OverlayWindow : Window
     }
 
     // WALLET row: the header pill's readout on the overlay - state dot + the exact estimate
-    // (never Compact for money, negatives render). Colors mirror MainWindow.UpdateWalletChip.
+    // (never Compact for money, negatives render). Value colors mirror MainWindow.UpdateWalletChip; this dot follows the wallet state.
     // AGING flips on the next event-driven repaint: the overlay's no-new-timers constraint,
     // the same accepted residual as the desktop wallet block.
     private Grid BuildTradeWalletRow()

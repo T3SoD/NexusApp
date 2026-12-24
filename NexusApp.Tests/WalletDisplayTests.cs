@@ -92,6 +92,36 @@ public class WalletDisplayTests
     }
 
     [Fact]
+    public void DotToneLiveWins()
+    {
+        Assert.Equal(WalletDotTone.Live, WalletDisplay.DotTone(true, true));
+        Assert.Equal(WalletDotTone.Live, WalletDisplay.DotTone(true, false));
+    }
+
+    [Fact]
+    public void DotToneScreenReaderWhenNotLive()
+        => Assert.Equal(WalletDotTone.ScreenReader, WalletDisplay.DotTone(false, true));
+
+    [Fact]
+    public void DotToneNoneWhenNothingIsSetUp()
+        => Assert.Equal(WalletDotTone.None, WalletDisplay.DotTone(false, false));
+
+    [Fact]
+    public void DotSourceTextNamesEachSource()
+    {
+        Assert.Equal("Source: live data from Star Citizen", WalletDisplay.DotSourceText(WalletDotTone.Live));
+        Assert.Equal("Source: screen reader", WalletDisplay.DotSourceText(WalletDotTone.ScreenReader));
+        Assert.Equal("Source: typed balance and Game.log only", WalletDisplay.DotSourceText(WalletDotTone.None));
+    }
+
+    [Fact]
+    public void OnlyTheLiveTonePulses()
+    {
+        foreach (var tone in Enum.GetValues<WalletDotTone>())
+            Assert.Equal(tone == WalletDotTone.Live, WalletDisplay.Pulses(tone));
+    }
+
+    [Fact]
     public void ProvenanceForTelemetry()
     {
         var read = Now.AddSeconds(-40);
