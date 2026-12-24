@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using Grpc.Core;
 using Grpc.Net.Client;
@@ -11,15 +14,28 @@ namespace NexusApp.Services.Telemetry;
 /// stream is the only method it calls.</summary>
 public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
 {
-    private const int DefaultPort = 2942;
     private const int MaxFrameBytes = 1024 * 1024;
 
+    // Windows tries a loopback connect again for about 2 s when nothing listens on the port.
+    private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(3);
+
     private readonly int _port;
+    private readonly string _address;
+    private readonly Func<int, bool> _portOwnedByGame;
 
-    public GrpcTelemetryFrameSource(int port) => _port = port;
+    public GrpcTelemetryFrameSource(int port, Func<int, bool>? portOwnedByGame = null)
+    {
+        _port = port;
+        _address = Address(port);
+        _portOwnedByGame = portOwnedByGame ?? LoopbackPortOwner.OwnedByGame;
+    }
 
-    internal static string Address(int port) =>
-        string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{(port is >= 1024 and <= 65535 ? port : DefaultPort)}");
+    internal static string Address(int port)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(port, 1024);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
+        return string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}");
+    }
 
     internal static Metadata Headers(string passphrase) => new() { { "authorization", $"Bearer {passphrase}" } };
 
@@ -33,24 +49,67 @@ public sealed class GrpcTelemetryFrameSource : ITelemetryFrameSource
     public async IAsyncEnumerable<TelemetryFrame> ReadAsync(string passphrase,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        using var channel = GrpcChannel.ForAddress(Address(_port), new GrpcChannelOptions
+        var notGame = new StrongBox<bool>();
+        using var channel = GrpcChannel.ForAddress(_address, new GrpcChannelOptions
         {
             MaxReceiveMessageSize = MaxFrameBytes,
             // A proxy or a redirect would send the passphrase to another host.
-            HttpHandler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false },
+            HttpHandler = new SocketsHttpHandler
+            {
+                UseProxy = false,
+                AllowAutoRedirect = false,
+                ConnectTimeout = ConnectLimit,
+                ConnectCallback = (context, connectCt) => ConnectAsync(context.DnsEndPoint, notGame, connectCt),
+            },
             DisposeHttpClient = true,
         });
         using var call = new GameTelemetryService.GameTelemetryServiceClient(channel)
             .TelemetryStream(new TelemetryStreamRequest(), Headers(passphrase), cancellationToken: ct);
-        while (await NextAsync(call.ResponseStream, ct).ConfigureAwait(false))
+        while (await NextAsync(call.ResponseStream, notGame, ct).ConfigureAwait(false))
             yield return Map(call.ResponseStream.Current);
     }
 
-    private static async Task<bool> NextAsync(IAsyncStreamReader<TelemetryStreamResponse> frames, CancellationToken ct)
+    // Runs for each transport connection, also for one that the HTTP client opens again by itself. The
+    // passphrase is sent only after this returns. Another program can take the port between an earlier
+    // check and the connect, so the owner is checked here, with the connection already open.
+    private async ValueTask<Stream> ConnectAsync(DnsEndPoint target, StrongBox<bool> notGame, CancellationToken ct)
+    {
+        if (target.Host != "127.0.0.1" || target.Port != _port) throw new InvalidOperationException();
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, _port), ct).ConfigureAwait(false);
+            if (!OwnedByGame())
+            {
+                Volatile.Write(ref notGame.Value, true);
+                throw new TelemetryNotGameException();
+            }
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private bool OwnedByGame()
+    {
+        try { return _portOwnedByGame(_port); }
+        catch { return false; }   // not known is not enough to send the passphrase
+    }
+
+    private static async Task<bool> NextAsync(IAsyncStreamReader<TelemetryStreamResponse> frames,
+        StrongBox<bool> notGame, CancellationToken ct)
     {
         try
         {
             return await frames.MoveNext(ct).ConfigureAwait(false);
+        }
+        // The HTTP and gRPC layers put their own exceptions around the one from the connect step.
+        catch (RpcException) when (Volatile.Read(ref notGame.Value))
+        {
+            throw new TelemetryNotGameException();
         }
         catch (RpcException ex) when (ex.StatusCode == StatusCode.Unauthenticated)
         {

@@ -10,6 +10,9 @@ public sealed class TelemetryRefusedException : Exception { }
 /// <summary>The game has too many telemetry clients.</summary>
 public sealed class TelemetryBusyException : Exception { }
 
+/// <summary>The process that answered on the port is not the game. Nothing was sent to it.</summary>
+public sealed class TelemetryNotGameException : Exception { }
+
 /// <summary>Opens one connection for each call. The sequence ends when the game closes the stream.</summary>
 public interface ITelemetryFrameSource
 {

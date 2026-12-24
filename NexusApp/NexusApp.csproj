@@ -51,13 +51,10 @@
     <Protobuf Include="Telemetry\proto\**\*.proto" ProtoRoot="Telemetry\proto" GrpcServices="Client" />
   </ItemGroup>
 
-  <!-- The XAML pass compiles all code in a temporary project, which does not run the code
-       generation. Generate the client types first and pass them to that project. -->
-  <Target Name="AddTelemetryTypesToXamlPass" BeforeTargets="GenerateTemporaryTargetAssembly" DependsOnTargets="Protobuf_Compile">
-    <ItemGroup>
-      <_GeneratedCodeFiles Include="@(Protobuf_ExpectedOutputs)" />
-    </ItemGroup>
-  </Target>
+  <!-- The XAML pass compiles all code in a temporary project that runs CoreCompile only, so the
+       code generation, which starts at BeforeCompile, does not run there. Start it at CoreCompile
+       too. In the normal compile it has already run at that point and MSBuild skips it. -->
+  <Target Name="GenerateTelemetryTypesForXamlPass" BeforeTargets="CoreCompile" DependsOnTargets="Protobuf_Compile" />
 
   <!-- Let the test project reach internal seams (e.g. Logger.WriteTo). -->
   <ItemGroup>

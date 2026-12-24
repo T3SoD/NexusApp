@@ -15,6 +15,7 @@ public static partial class TelemetryLogLines
         port = 0;
         var match = ServerRunning().Match(raw);
         return match.Success
-            && int.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out port);
+            && int.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out port)
+            && port is >= 1024 and <= 65535;
     }
 }

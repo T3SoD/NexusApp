@@ -11,6 +11,8 @@ namespace NexusApp.Tests;
 public class TelemetryServiceTests
 {
     private const string Passphrase = "alpha-bravo-charlie";
+    private const string ServerLine = "<GameTelemetry> Local services server is running on 127.0.0.1:2942";
+    private const string ServerLineOtherPort = "<GameTelemetry> Local services server is running on 127.0.0.1:3100";
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(30);   // only ends a hung test
     private static TimeSpan Sec(double seconds) => TimeSpan.FromSeconds(seconds);
 
@@ -80,11 +82,15 @@ public class TelemetryServiceTests
         private DateTime _now = new(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc);
         private ulong _sequence;
 
+        /// <summary>Feeds the "server is running" line before the start: without it the service does not dial.</summary>
+        public bool GameLogHasServerLine = true;
         public volatile bool Demo;
         public volatile bool GameRunning = true;
         public volatile TelemetryProfile Profile = new(true, Passphrase);
         public volatile Action<FakeConnection>? OnConnect;
         public volatile Action<Action> Post = a => a();
+        public volatile Func<int, bool> PortOwnedByGame = _ => true;
+        public List<int> OwnerChecks { get; } = new();
         private volatile object? _consent = true;
         private int _profileReads;
 
@@ -116,7 +122,12 @@ public class TelemetryServiceTests
                 }),
                 utcNow: () => Now,
                 delay: Delay,
-                post: a => Post(a));
+                post: a => Post(a),
+                portOwnedByGame: port =>
+                {
+                    OwnerChecks.Add(port);
+                    return PortOwnedByGame(port);
+                });
             Service.StateChanged += () => States.Add(Service.State);
             Service.BalanceChanged += (balance, utc, first) => Balances.Add((balance, utc, first));
         }
@@ -145,6 +156,7 @@ public class TelemetryServiceTests
 
         public void Start()
         {
+            if (GameLogHasServerLine) Service.IngestLogLine(ServerLine);
             Service.Start();
             WaitUntilIdle();
         }
@@ -452,7 +464,7 @@ public class TelemetryServiceTests
         rig.Start();
         Assert.Equal(2942, rig.Last.Port);
 
-        rig.Service.IngestLogLine("<GameTelemetry> Local services server is running on 127.0.0.1:3100");
+        rig.Service.IngestLogLine(ServerLineOtherPort);
         Assert.True(rig.Service.ServerRunningLineSeen);
         rig.Advance(Sec(1));
         Assert.Equal(3100, rig.Last.Port);
@@ -491,7 +503,7 @@ public class TelemetryServiceTests
     {
         using var rig = new Rig();
         rig.GoLive();
-        rig.Service.IngestLogLine("<GameTelemetry> Local services server is running on 127.0.0.1:3100");
+        rig.Service.IngestLogLine(ServerLineOtherPort);
         var connection = rig.Last;
 
         rig.GameRunning = false;
@@ -502,6 +514,7 @@ public class TelemetryServiceTests
         Assert.Equal(WalletFeed.None, rig.Service.WalletFeed);
 
         rig.GameRunning = true;
+        rig.Service.IngestLogLine(ServerLine);
         rig.Advance(Sec(2));
         Assert.Equal(TelemetryState.Connecting, rig.Service.State);   // not Reconnecting: a new session
         Assert.Equal(2942, rig.Last.Port);
@@ -633,16 +646,244 @@ public class TelemetryServiceTests
     [Fact]
     public void NoServiceNeedsThirtySecondsAndNoServerLine()
     {
-        using var rig = new Rig { OnConnect = c => c.Fail(new IOException()) };
+        using var rig = new Rig { GameLogHasServerLine = false, OnConnect = c => c.Fail(new IOException()) };
         rig.Start();
         rig.Advance(Sec(30));
         Assert.Equal(TelemetryState.Connecting, rig.Service.State);
         rig.Advance(Sec(2));
         Assert.Equal(TelemetryState.NoService, rig.Service.State);
 
-        rig.Service.IngestLogLine("<GameTelemetry> Local services server is running on 127.0.0.1:2942");
+        rig.Service.IngestLogLine(ServerLine);
         rig.Advance(Sec(2));
         Assert.Equal(TelemetryState.Connecting, rig.Service.State);
+    }
+
+    // Another program can listen on the port, so the passphrase goes out only after the game says
+    // that its service runs there.
+    [Fact]
+    public void NoDialWithoutTheServerLine()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false };
+        rig.Start();
+        rig.Advance(Sec(60));
+
+        Assert.True(rig.ProfileReads > 0);   // the state still needs the profile
+        Assert.Equal(0, rig.ConnectionCount);
+        Assert.Equal(TelemetryState.NoService, rig.Service.State);
+    }
+
+    [Fact]
+    public void DialsWhenTheServerLineArrives()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false };
+        rig.Start();
+        rig.Advance(Sec(60));
+        Assert.Equal(0, rig.ConnectionCount);
+
+        rig.Service.IngestLogLine(ServerLineOtherPort);
+        rig.Advance(Sec(0.5));
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.Equal(3100, rig.Last.Port);
+        Assert.Equal(Passphrase, rig.Last.Passphrase);
+    }
+
+    [Fact]
+    public void ServerLineFromAnEarlierGameDoesNotUnlock()
+    {
+        using var rig = new Rig();
+        rig.GoLive();
+        rig.GameRunning = false;
+        rig.Advance(Sec(5));
+        rig.GameRunning = true;
+        rig.Advance(Sec(60));
+
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.Equal(TelemetryState.NoService, rig.Service.State);
+    }
+
+    // With the game closed, the replay at app start reads the log of the last game.
+    [Fact]
+    public void ReplayedLineOfAClosedGameDoesNotUnlock()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false, GameRunning = false };
+        rig.Start();
+        rig.Service.IngestLogLine(ServerLine, isReplay: true);
+        rig.GameRunning = true;
+        rig.Advance(Sec(60));
+
+        Assert.False(rig.Service.ServerRunningLineSeen);
+        Assert.Equal(0, rig.ConnectionCount);
+    }
+
+    [Fact]
+    public void ReplayedLineOfTheRunningGameUnlocks()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false };
+        rig.Service.IngestLogLine(ServerLine, isReplay: true);
+        rig.Start();
+
+        Assert.Equal(1, rig.ConnectionCount);
+    }
+
+    // A re-pointed tail replays the log while the process check still reports "not running".
+    [Fact]
+    public void ReplayedLineDuringAShortProcessMissCounts()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false };
+        rig.Start();
+        rig.GameRunning = false;
+        rig.Advance(Sec(1));
+        rig.Service.IngestLogLine(ServerLine, isReplay: true);
+        rig.GameRunning = true;
+        rig.Advance(Sec(1));
+
+        Assert.Equal(1, rig.ConnectionCount);
+    }
+
+    // The game can write the line before the process check, which runs every 2 s, has seen the game.
+    [Fact]
+    public void LiveLineBeforeTheProcessCheckCounts()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false, GameRunning = false };
+        rig.Start();
+        rig.Service.IngestLogLine(ServerLine);
+        rig.Advance(Sec(1));
+        Assert.Equal(0, rig.ConnectionCount);
+
+        rig.GameRunning = true;
+        rig.Advance(Sec(1));
+        Assert.Equal(1, rig.ConnectionCount);
+    }
+
+    [Fact]
+    public void NoDialWhenAnotherProcessOwnsThePort()
+    {
+        using var rig = new Rig { PortOwnedByGame = _ => false };
+        rig.Start();
+        rig.Advance(Sec(60));
+
+        Assert.Equal(0, rig.ConnectionCount);
+        Assert.False(rig.Service.ServerRunningLineSeen);
+        Assert.Equal(TelemetryState.NoService, rig.Service.State);
+        Assert.Equal(6, rig.OwnerChecks.Count);   // at 0, 1, 3, 7, 15 and 31 s
+    }
+
+    [Fact]
+    public void DialsWhenTheGameOwnsThePortAgain()
+    {
+        using var rig = new Rig { PortOwnedByGame = _ => false };
+        rig.Start();
+        rig.Advance(Sec(60));
+
+        rig.PortOwnedByGame = _ => true;
+        rig.Advance(Sec(2));
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.Equal(2942, rig.Last.Port);
+        Assert.True(rig.Service.ServerRunningLineSeen);
+
+        rig.Last.Fail(new IOException());   // the wait starts at 1 s again
+        rig.Settle();
+        rig.Advance(Sec(1));
+        Assert.Equal(2, rig.ConnectionCount);
+    }
+
+    [Fact]
+    public void OwnerIsCheckedBeforeEveryDial()
+    {
+        using var rig = new Rig { GameLogHasServerLine = false };
+        rig.Service.IngestLogLine(ServerLineOtherPort);
+        rig.Start();
+        rig.Emit(500_000);
+        rig.Last.End();
+        rig.Settle();
+        rig.PortOwnedByGame = _ => false;   // the service of the game died, and another program took the port
+        rig.Advance(Sec(2));
+        Assert.Equal(1, rig.ConnectionCount);
+
+        rig.PortOwnedByGame = _ => true;
+        rig.Advance(Sec(2));
+        Assert.Equal(2, rig.ConnectionCount);
+        Assert.Equal(new[] { 3100, 3100, 3100 }, rig.OwnerChecks);
+    }
+
+    [Fact]
+    public void OwnerCheckThatThrowsIsTreatedAsNotOwned()
+    {
+        using var rig = new Rig { PortOwnedByGame = _ => throw new InvalidOperationException() };
+        rig.Start();
+        rig.Advance(Sec(60));
+        Assert.Equal(0, rig.ConnectionCount);
+        Assert.Equal(TelemetryState.NoService, rig.Service.State);
+
+        rig.PortOwnedByGame = _ => true;
+        rig.Advance(Sec(2));
+        Assert.Equal(1, rig.ConnectionCount);
+    }
+
+    [Fact]
+    public void NotGameAtConnectTimeIsNotARefusal()
+    {
+        var start = TestFiles.ReadSharedLines(Logger.LogPath).Length;
+        using var rig = new Rig { OnConnect = c => c.Fail(new TelemetryNotGameException()) };
+        rig.Start();
+        rig.Settle();
+        Assert.False(rig.Service.ServerRunningLineSeen);
+
+        rig.Advance(Sec(1 + 2 + 4 + 8));
+        var opened = rig.Connections.Select(c => c.OpenedUtc).ToList();
+        var waits = opened.Skip(1).Zip(opened, (next, previous) => (next - previous).TotalSeconds);
+        Assert.Equal(new double[] { 1, 2, 4, 8 }, waits);
+
+        rig.Advance(Sec(25));
+        Assert.Equal(TelemetryState.NoService, rig.Service.State);
+        Assert.DoesNotContain(TelemetryState.Refused, rig.States);
+
+        // The refusal path writes this line where it asks for another read of the profile. The number of
+        // reads cannot show it: the service asks an injected reader at every check.
+        var log = TestFiles.ReadSharedLines(Logger.LogPath).Skip(start);
+        Assert.DoesNotContain(log, l => l.Contains("[TEL] refused"));
+    }
+
+    [Fact]
+    public void PortNotOwnedIsLoggedOncePerGameSession()
+    {
+        static int Count() => TestFiles.ReadSharedLines(Logger.LogPath).Count(l => l.Contains("[TEL] the game does not own the port"));
+        using var rig = new Rig { PortOwnedByGame = _ => false };
+        var before = Count();
+        rig.Start();
+        rig.Advance(Sec(5));
+        rig.OnConnect = c => c.Fail(new IOException());
+        rig.PortOwnedByGame = _ => true;
+        rig.Advance(Sec(5));
+        Assert.True(rig.ConnectionCount > 0);
+        rig.PortOwnedByGame = _ => false;
+        rig.Service.ForgetServerLine();
+        rig.Service.IngestLogLine(ServerLine);
+        rig.Advance(Sec(10));
+        Assert.Equal(1, Count() - before);
+
+        rig.GameRunning = false;
+        rig.Advance(Sec(5));
+        rig.GameRunning = true;
+        rig.Service.IngestLogLine(ServerLine);
+        rig.Advance(Sec(1));
+        Assert.Equal(2, Count() - before);
+    }
+
+    [Fact]
+    public void NewServerLineIsNotDelayedByAnOldWait()
+    {
+        using var rig = new Rig { PortOwnedByGame = _ => false };
+        rig.Start();
+        rig.Advance(Sec(62));   // the last check was at 61 s, so the next one is at 91 s
+
+        rig.PortOwnedByGame = _ => true;
+        rig.Service.ForgetServerLine();
+        rig.Service.IngestLogLine(ServerLineOtherPort);
+        rig.Advance(Sec(0.5));
+
+        Assert.Equal(1, rig.ConnectionCount);
+        Assert.Equal(3100, rig.Last.Port);
     }
 
     [Fact]

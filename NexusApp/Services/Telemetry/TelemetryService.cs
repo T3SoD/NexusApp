@@ -12,7 +12,6 @@ namespace NexusApp.Services.Telemetry;
 /// control time. State and both events reach subscribers through post, on the UI thread.</summary>
 public sealed class TelemetryService : IDisposable
 {
-    private const int DefaultPort = 2942;
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan StateHold = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan FrozenAfter = TimeSpan.FromSeconds(5);
@@ -32,6 +31,7 @@ public sealed class TelemetryService : IDisposable
     private readonly Func<string, TelemetryProfile> _readProfile;
     private readonly bool _profileIsFile;
     private readonly Func<int, ITelemetryFrameSource> _sourceFactory;
+    private readonly Func<int, bool> _portOwnedByGame;
     private readonly Func<DateTime> _utcNow;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly Action<Action> _post;
@@ -40,14 +40,17 @@ public sealed class TelemetryService : IDisposable
 
     // Shared between the loop and the UI thread, guarded by _gate.
     private readonly object _gate = new();
-    private bool _started, _disposed, _serverLineSeen, _feedValueThisSession;
-    private int _port = DefaultPort;
+    private bool _started, _disposed, _feedValueThisSession;
+    private int? _serverPort;   // from the "server is running" line of the current game session
+    private bool _portNotOwned;  // the last check found that the game does not own that port
+    private bool _serverLineForgotten;  // the next dial must not wait for a retry of the old line
     private TelemetryState _state = TelemetryState.NotAsked;
     private DateTime? _lastFrameUtc;
     private TaskCompletionSource _wake = NewSignal();
 
     // Everything below belongs to the loop.
-    private bool _wasOn, _gameOpen, _gameMissing, _everConnected;
+    private bool _wasOn, _gameMissing, _everConnected;
+    private volatile bool _gameOpen;   // the UI thread reads it
     private DateTime _gameStart, _gameMissingSince;
 
     private bool _profileStale = true, _profileEnabled, _hasPassphrase;
@@ -66,6 +69,7 @@ public sealed class TelemetryService : IDisposable
     private readonly byte[] _markKey = RandomNumberGenerator.GetBytes(32);
     private byte[]? _dialledMark;
     private bool _refused;
+    private bool _stoppedAtGate, _notOwnedLogged;
     private TimeSpan _nextRetry = FirstRetry, _retryWait, _loggedWait;
     private DateTime _retryFrom;
 
@@ -76,7 +80,8 @@ public sealed class TelemetryService : IDisposable
     public TelemetryService(Func<bool?> consent, Func<bool> isDemo, Func<bool> gameRunning, Func<string?> buildRoot,
         GameLogFeed? feed = null, Func<string, TelemetryProfile>? readProfile = null,
         Func<int, ITelemetryFrameSource>? sourceFactory = null, Func<DateTime>? utcNow = null,
-        Func<TimeSpan, CancellationToken, Task>? delay = null, Action<Action>? post = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null, Action<Action>? post = null,
+        Func<int, bool>? portOwnedByGame = null)
     {
         _consent = consent;
         _isDemo = isDemo;
@@ -84,19 +89,23 @@ public sealed class TelemetryService : IDisposable
         _buildRoot = buildRoot;
         _readProfile = readProfile ?? GameProfileReader.Read;
         _profileIsFile = readProfile is null;
-        _sourceFactory = sourceFactory ?? (port => new GrpcTelemetryFrameSource(port));
+        _sourceFactory = sourceFactory ?? (port => new GrpcTelemetryFrameSource(port, _portOwnedByGame));
+        _portOwnedByGame = portOwnedByGame ?? LoopbackPortOwner.OwnedByGame;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _delay = delay ?? Task.Delay;
         _post = post ?? (a => System.Windows.Application.Current?.Dispatcher.BeginInvoke(a));
         // Replay is on because the line is written at game start, which can be before Nexus starts.
-        _sub = feed?.Subscribe(e => IngestLogLine(e.Raw), includeReplay: true, onLogReset: ForgetServerLine,
+        _sub = feed?.Subscribe(e => IngestLogLine(e.Raw, e.IsReplay), includeReplay: true, onLogReset: ForgetServerLine,
             onStarted: (_, replayed) => { if (replayed) ForgetServerLine(); });
     }
 
     public TelemetryState State { get { lock (_gate) return _state; } }
     public bool IsLive => State == TelemetryState.Live;
     public WalletFeed WalletFeed { get { lock (_gate) return TelemetryNotice.WalletFeedFor(_state, _feedValueThisSession); } }
-    public bool ServerRunningLineSeen { get { lock (_gate) return _serverLineSeen; } }
+
+    /// <summary>The game said in this session that its service runs. False while another process has the
+    /// port, because the line is then no longer true.</summary>
+    public bool ServerRunningLineSeen { get { lock (_gate) return _serverPort is not null && !_portNotOwned; } }
 
     /// <summary>When the last new frame arrived. The game can send an old frame again: that does not count.</summary>
     public DateTime? LastFrameUtc { get { lock (_gate) return _lastFrameUtc; } }
@@ -124,14 +133,13 @@ public sealed class TelemetryService : IDisposable
         lock (_gate) _wake.TrySetResult();
     }
 
-    internal void IngestLogLine(string raw)
+    internal void IngestLogLine(string raw, bool isReplay = false)
     {
         if (!TelemetryLogLines.TryParseServerRunning(raw, out var port)) return;
-        lock (_gate)
-        {
-            _serverLineSeen = true;
-            _port = port;
-        }
+        // With the game closed, a replayed log is from an earlier game. _gameOpen also covers the short
+        // time after the tail is pointed at a file, when the process check reports "not running".
+        if (isReplay && !_gameOpen && !_gameRunning()) return;
+        lock (_gate) _serverPort = port;
     }
 
     public void Dispose()
@@ -145,12 +153,13 @@ public sealed class TelemetryService : IDisposable
         _ = _stop.CancelAsync();   // the callbacks run elsewhere, so the UI thread does not wait
     }
 
-    private void ForgetServerLine()
+    internal void ForgetServerLine()
     {
         lock (_gate)
         {
-            _serverLineSeen = false;
-            _port = DefaultPort;
+            _serverPort = null;
+            _portNotOwned = false;
+            _serverLineForgotten = true;
         }
     }
 
@@ -228,6 +237,7 @@ public sealed class TelemetryService : IDisposable
             _gameMissing = false;
             if (_gameOpen) return;
             _gameOpen = true;
+            _notOwnedLogged = false;
             _gameStart = now;
             ForgetAttempts();
             return;
@@ -250,6 +260,11 @@ public sealed class TelemetryService : IDisposable
     {
         _refused = false;
         _profileStale = true;
+        ForgetWaits();
+    }
+
+    private void ForgetWaits()
+    {
         _nextRetry = FirstRetry;
         _retryWait = _loggedWait = TimeSpan.Zero;
     }
@@ -260,6 +275,19 @@ public sealed class TelemetryService : IDisposable
         TelemetryProfile? profile = _profileStale || ProfileCanDiffer(root) ? LoadProfile(root) : null;
         if (_frames is not null || !_profileEnabled || !_hasPassphrase) return;
 
+        // Another local program can listen on the port. The passphrase goes out only after the game
+        // itself says, in this session, that its service runs there, and only while the game owns it.
+        int? serverPort;
+        bool forgotten;
+        lock (_gate)
+        {
+            serverPort = _serverPort;
+            forgotten = _serverLineForgotten;
+            _serverLineForgotten = false;
+        }
+        if (forgotten) ForgetWaits();
+        if (serverPort is not { } port) return;
+
         if (_refused)
         {
             // The same passphrase would be refused again, so wait for the game to save another one.
@@ -268,8 +296,34 @@ public sealed class TelemetryService : IDisposable
         }
         else if (Since(ref _retryFrom, now) < _retryWait) return;
 
+        if (!GameOwnsPort(port))
+        {
+            ScheduleRetry(_nextRetry);
+            return;
+        }
+
         profile ??= LoadProfile(root);
-        if (profile is { Enabled: true, Passphrase: { } passphrase }) Connect(passphrase, now);
+        if (profile is { Enabled: true, Passphrase: { } passphrase }) Connect(port, passphrase, now);
+    }
+
+    private bool GameOwnsPort(int port)
+    {
+        bool owned;
+        try { owned = _portOwnedByGame(port); }
+        catch { owned = false; }   // not known is not enough to send the passphrase
+        // Only after a stop at this check: a dial that fails later must keep its longer waits.
+        if (owned && _stoppedAtGate) _nextRetry = FirstRetry;
+        _stoppedAtGate = !owned;
+        if (owned) lock (_gate) _portNotOwned = false;
+        else NotePortNotOwned();
+        return owned;
+    }
+
+    private void NotePortNotOwned()
+    {
+        lock (_gate) _portNotOwned = true;
+        if (!_notOwnedLogged) Logger.Info("[TEL] the game does not own the port, no connection");
+        _notOwnedLogged = true;
     }
 
     // A profile that is off is read at each check: the game can be part way through the file.
@@ -295,10 +349,8 @@ public sealed class TelemetryService : IDisposable
 
     private byte[] Mark(string passphrase) => HMACSHA256.HashData(_markKey, Encoding.UTF8.GetBytes(passphrase));
 
-    private void Connect(string passphrase, DateTime now)
+    private void Connect(int port, string passphrase, DateTime now)
     {
-        int port;
-        lock (_gate) port = _port;
         _dialledMark = Mark(passphrase);
         _heardAt = now;
         _lastBalance = null;
@@ -356,8 +408,15 @@ public sealed class TelemetryService : IDisposable
             Logger.Info("[TEL] refused, reading the profile again");
             return;
         }
+        // The source checks the owner again with the connection open, before it sends the passphrase.
+        if (error is TelemetryNotGameException) NotePortNotOwned();
+        ScheduleRetry(error is TelemetryBusyException && _nextRetry < BusyRetry ? BusyRetry : _nextRetry);
+    }
+
+    private void ScheduleRetry(TimeSpan wait)
+    {
         _retryFrom = _utcNow();
-        _retryWait = error is TelemetryBusyException && _nextRetry < BusyRetry ? BusyRetry : _nextRetry;
+        _retryWait = wait;
         _nextRetry = _nextRetry * 2 < LongestRetry ? _nextRetry * 2 : LongestRetry;
         // The longest wait can repeat for hours, so only a changed wait is logged.
         if (_retryWait != _loggedWait) Logger.Info($"[TEL] retry in {(int)_retryWait.TotalSeconds}s");
