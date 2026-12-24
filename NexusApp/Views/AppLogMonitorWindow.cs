@@ -242,6 +242,9 @@ public sealed class AppLogMonitorWindow : Window
             // Wallet (OCR wallet spec section 9): anchored presence + age only, same sharing rule.
             ("Wallet", WalletDisplay.SnapshotLine(App.Wallet.HasAnchor, App.Wallet.AnchorSource,
                 App.Wallet.AnchorUtc, DateTime.UtcNow, App.Wallet.SessionUntracked.Count)),
+            // Game telemetry: consent, state and the age of the last frame. No value from the game.
+            ("Game telemetry", Services.Telemetry.TelemetryNotice.SnapshotValue(App.Settings.Current.TelemetryEnabled,
+                App.Telemetry.State, DateTime.UtcNow - App.Telemetry.LastFrameUtc)),
         };
 
         return DiagnosticSnapshot.Build(

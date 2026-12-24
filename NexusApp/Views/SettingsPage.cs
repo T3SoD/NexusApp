@@ -2,13 +2,17 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using NexusApp.Services;
+using NexusApp.Services.Telemetry;
 
 namespace NexusApp.Views;
 
@@ -66,6 +70,16 @@ public sealed class SettingsPage : UserControl
     private Button? _marketRefreshBtn;
     private TextBlock? _marketStatusText;
 
+    // Game telemetry section (GAME tab). Held so the rows follow the connection state.
+    private Hud.ToggleSwitch? _telemetryToggle;
+    private TextBlock? _telemetrySentence;
+    private Border? _telemetrySteps;
+    private Border? _telemetryPill;
+    private TextBlock? _telemetryStatus;
+    private DateTime _telemetryCheckedLocal;   // the last refresh of the whole section
+    // The game sends frames while the state holds, so "Last data" needs a tick. Runs only while visible.
+    private readonly DispatcherTimer _telemetryTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+
     // Overlay ghost mode toggle (INTERFACE). Held so it can be re-synced when ghost mode is
     // changed elsewhere (the ghost rail's own flyout switch) instead of only seeding once here.
     private Hud.ToggleSwitch? _ghostToggle;
@@ -79,9 +93,20 @@ public sealed class SettingsPage : UserControl
         _openLogMonitor = openLogMonitor;
         _openAppLogMonitor = openAppLogMonitor;
         _underlineBrush = new SolidColorBrush(Hud.Col("AccentColor"));
-        // Singleton page, visibility-toggled: refresh the one Diagnostics value that can change
-        // mid-session on every entry (see RefreshRestartRow).
-        IsVisibleChanged += (_, e) => { if (e.NewValue is true) RefreshRestartRow(); };
+        // Singleton page, visibility-toggled: on every entry, refresh the values that can change
+        // without an event (see RefreshRestartRow). The telemetry times move while the state holds.
+        _telemetryTimer.Tick += (_, _) => RefreshTelemetryStatus();
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is not true)
+            {
+                _telemetryTimer.Stop();
+                return;
+            }
+            RefreshRestartRow();
+            RefreshTelemetryRows();
+            if (!AppPaths.IsDemoProfile) _telemetryTimer.Start();   // the demo profile never connects
+        };
 
         var root = new Grid { Margin = new Thickness(28, 22, 28, 0) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });                    // page header
@@ -398,7 +423,7 @@ public sealed class SettingsPage : UserControl
     public void SwitchToGameTab() => SwitchTab(Array.IndexOf(SettingsTabs.Ids, "game"));
 
     // ── Category panes ──────────────────────────────────────────────────────────
-    // GAME: Game.log paths + Wallet OCR + Blueprint Network identity.
+    // GAME: Game.log paths + game telemetry + Wallet OCR + Blueprint Network identity.
     private RegionSelectorWindow? _walletRegionSelector;   // single instance; a second click closes it
     private ScanIndicatorWindow? _walletIndicator;         // amber outline; created on first show
     private CheckBox? _walletBoxToggle;
@@ -569,11 +594,10 @@ public sealed class SettingsPage : UserControl
         _walletBoxToggle.Checked += (_, _) => SetWalletBoxVisible(true);
         _walletBoxToggle.Unchecked += (_, _) => SetWalletBoxVisible(false);
 
+        panel.Children.Add(BuildTelemetrySection());
+
         panel.Children.Add(SectionPanel("Wallet OCR", false,
-            SettingRow("Wallet capture",
-                "Reads your aUEC balance from the mobiGlas each time you open it (event-driven, never " +
-                "polling) and keeps the Trade tab's wallet estimate anchored to reality.",
-                walletToggle),
+            SettingRow(TelemetryNotice.FallbackTitle, TelemetryNotice.FallbackDesc, walletToggle),
             SettingRow("Wallet scan region",
                 "Place the box over the mobiGlas balance readout. OCR reads only this region; the " +
                 "feature stays inert until one is set.",
@@ -613,6 +637,133 @@ public sealed class SettingsPage : UserControl
 
         return Pane(panel);
     }
+
+    // Consent toggle and connection state of the live link to the game. The demo profile never
+    // connects, so its toggle is off and disabled.
+    private UIElement BuildTelemetrySection()
+    {
+        var demo = AppPaths.IsDemoProfile;
+        _telemetryToggle = new Hud.ToggleSwitch(!demo && App.Settings.Current.TelemetryEnabled == true)
+        {
+            OnToggled = on =>
+            {
+                App.Settings.Current.TelemetryEnabled = on;
+                App.Settings.Save();
+                App.Telemetry.Refresh();
+                Logger.Info($"[TEL] consent {(on ? "on" : "off")}");
+            },
+        };
+        AutomationProperties.SetName(_telemetryToggle, TelemetryNotice.ToggleTitle);
+
+        FrameworkElement toggleControl = _telemetryToggle;
+        if (demo)
+        {
+            // The switch has no disabled look of its own, so it is dimmed here.
+            _telemetryToggle.IsEnabled = false;
+            _telemetryToggle.Opacity = 0.4;
+            _telemetryToggle.HorizontalAlignment = HorizontalAlignment.Right;
+            var stack = new StackPanel();
+            stack.Children.Add(_telemetryToggle);
+            stack.Children.Add(new TextBlock
+            {
+                Text = "Unavailable", FontFamily = Hud.Font("MonoFont"), FontSize = 13,
+                Foreground = Hud.Br("FgDimBrush"), Margin = new Thickness(0, 6, 0, 0),
+            });
+            toggleControl = stack;
+        }
+
+        _telemetrySentence = new TextBlock
+        {
+            FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Hud.Br("FgDimBrush"),
+            Margin = new Thickness(0, 3, 0, 0), MaxWidth = 430, HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        // A screen reader reads the new sentence when the state changes.
+        AutomationProperties.SetLiveSetting(_telemetrySentence, AutomationLiveSetting.Polite);
+
+        _telemetrySteps = new Border
+        {
+            BorderBrush = Hud.Br("AccentBrush"), BorderThickness = new Thickness(2, 0, 0, 0),
+            Padding = new Thickness(9, 0, 0, 0), Margin = new Thickness(0, 7, 0, 0),
+            MaxWidth = 430, HorizontalAlignment = HorizontalAlignment.Left,
+            Child = new TextBlock
+            {
+                FontFamily = Hud.Font("MonoFont"), FontSize = 11.5, LineHeight = 17.25,
+                Foreground = Hud.Br("FgBrush"), TextWrapping = TextWrapping.Wrap,
+            },
+        };
+
+        _telemetryPill = new Border();
+        _telemetryStatus = new TextBlock
+        {
+            FontFamily = Hud.Font("MonoFont"), FontSize = 11.5, Foreground = Hud.Br("FgDimBrush"),
+            Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Right,
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 260, TextAlignment = TextAlignment.Right,
+            Visibility = Visibility.Collapsed,   // until there is a line to show
+        };
+        var stateStack = new StackPanel();
+        stateStack.Children.Add(_telemetryPill);
+        stateStack.Children.Add(_telemetryStatus);
+
+        var section = SectionPanel(TelemetryNotice.SettingsTitle, false,
+            SettingRow(TelemetryNotice.ToggleTitle, TelemetryNotice.ToggleDesc, toggleControl),
+            SettingRowShell(TelemetryNotice.ConnectionTitle, stateStack, last: true,
+                _telemetrySentence, _telemetrySteps));
+
+        RefreshTelemetryRows();
+        App.Telemetry.StateChanged += () => Dispatcher.BeginInvoke(RefreshTelemetryRows);
+        return section;
+    }
+
+    private void RefreshTelemetryRows()
+    {
+        if (_telemetryToggle == null || _telemetrySentence == null || _telemetrySteps == null
+            || _telemetryPill == null) return;
+
+        var state = App.Telemetry.State;
+        _telemetryToggle.SetOnSilently(!AppPaths.IsDemoProfile && App.Settings.Current.TelemetryEnabled == true);
+
+        var sentence = TelemetryNotice.Sentence(state, App.Telemetry.ServerRunningLineSeen);
+        if (_telemetrySentence.Text != sentence)
+        {
+            _telemetrySentence.Text = sentence;
+            UIElementAutomationPeer.FromElement(_telemetrySentence)?
+                .RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+
+        var steps = TelemetryNotice.Steps(state);
+        ((TextBlock)_telemetrySteps.Child).Text = steps ?? "";
+        _telemetrySteps.Visibility = steps is null ? Visibility.Collapsed : Visibility.Visible;
+
+        var (word, tone, pulse) = TelemetryNotice.Pill(state);
+        var chip = Hud.Chip(TelemetryToneColor(tone), word);
+        chip.HorizontalAlignment = HorizontalAlignment.Right;
+        // Depends on the layout inside Hud.Chip (dot first in a panel). No match leaves the dot steady.
+        if (chip.Child is Panel { Children: [Ellipse dot, ..] }) Hud.PulseDot(dot, pulse);
+        _telemetryPill.Child = chip;
+
+        _telemetryCheckedLocal = DateTime.Now;
+        RefreshTelemetryStatus();
+    }
+
+    private void RefreshTelemetryStatus()
+    {
+        if (_telemetryStatus == null) return;
+
+        var text = TelemetryNotice.StatusLine(
+            App.Telemetry.State, App.Telemetry.LastFrameUtc?.ToLocalTime(), _telemetryCheckedLocal);
+        if (_telemetryStatus.Text == text) return;
+        _telemetryStatus.Text = text;
+        _telemetryStatus.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal static Color TelemetryToneColor(TelemetryTone tone) => tone switch
+    {
+        TelemetryTone.Grey => Color.FromRgb(0x86, 0x93, 0xA0),
+        TelemetryTone.Amber => Color.FromRgb(0xFF, 0xB2, 0x3E),
+        TelemetryTone.Red => Color.FromRgb(0xFF, 0x6B, 0x6B),
+        TelemetryTone.Green => Color.FromRgb(0x66, 0xE6, 0xA6),
+        _ => throw new ArgumentOutOfRangeException(nameof(tone), tone, null),
+    };
 
     // DIAGNOSTICS: app log monitor, CPU rendering toggle, last automatic restart.
     private ScrollViewer BuildDiagnosticsPane()
@@ -1322,6 +1473,22 @@ public sealed class SettingsPage : UserControl
     // with a hairline rule under every row except the last in its panel.
     private static FrameworkElement SettingRow(string title, string desc, UIElement control, bool last = false)
     {
+        if (string.IsNullOrEmpty(desc)) return SettingRowShell(title, control, last);
+        return SettingRowShell(title, control, last, new TextBlock
+        {
+            Text = desc, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
+            Foreground = Hud.Br("FgDimBrush"), Margin = new Thickness(0, 3, 0, 0), MaxWidth = 430,
+            // Issue #25: a binding MaxWidth makes default Stretch render as CENTER, so each
+            // description centered at its own text-length-dependent offset. Pin them left,
+            // flush under the title, like every other row element.
+            HorizontalAlignment = HorizontalAlignment.Left,
+        });
+    }
+
+    // The frame of a settings row: the title, the elements under it, and the control on the right.
+    // A row whose text changes while the page is open calls this and keeps those elements.
+    private static FrameworkElement SettingRowShell(string title, UIElement control, bool last, params UIElement[] below)
+    {
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1332,16 +1499,7 @@ public sealed class SettingsPage : UserControl
             Text = title, FontFamily = Hud.Font("TechFont"), FontWeight = FontWeights.SemiBold,
             FontSize = 14, Foreground = Hud.Br("FgBrush"), TextWrapping = TextWrapping.Wrap,
         });
-        if (!string.IsNullOrEmpty(desc))
-            info.Children.Add(new TextBlock
-            {
-                Text = desc, FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
-                Foreground = Hud.Br("FgDimBrush"), Margin = new Thickness(0, 3, 0, 0), MaxWidth = 430,
-                // Issue #25: a binding MaxWidth makes default Stretch render as CENTER, so each
-                // description centered at its own text-length-dependent offset. Pin them left,
-                // flush under the title, like every other row element.
-                HorizontalAlignment = HorizontalAlignment.Left,
-            });
+        foreach (var element in below) info.Children.Add(element);
         Grid.SetColumn(info, 0); grid.Children.Add(info);
 
         if (control is FrameworkElement fe) { fe.VerticalAlignment = VerticalAlignment.Center; fe.HorizontalAlignment = HorizontalAlignment.Right; }

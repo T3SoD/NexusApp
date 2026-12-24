@@ -17,9 +17,11 @@ namespace NexusApp.Services;
 /// tracker), [CONTRACT] (contract OCR scanner), [SHARD] (server/shard tracker), [UPDATE]
 /// (auto-update service), [GameLog] (Game.log session tracking/blueprint import), [DATA] (seed
 /// load of reference data, incl. the craft quality tables), [LOC] (global.ini localization
-/// mapping), and [WHERE] (LocationTracker's last-known-location signal - NOT [LOC], which is
-/// already Game.log localization mapping and would collide in meaning). A new feature should
-/// reuse an existing tag for its domain rather than inventing another one-off.
+/// mapping), [WHERE] (LocationTracker's last-known-location signal - NOT [LOC], which is
+/// already Game.log localization mapping and would collide in meaning), [TEL] (the game telemetry
+/// connection), [WALLET] (the aUEC wallet and its screen reader), [LEDGER] (the session profit
+/// ledger), and [MAP] (map geometry and player position). A new feature should reuse an existing
+/// tag for its domain rather than inventing another one-off.
 /// </summary>
 public static class Logger
 {
