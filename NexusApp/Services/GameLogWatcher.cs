@@ -46,6 +46,8 @@ public sealed class GameLogWatcher : IDisposable
     private long _position;
     private long _replayEnd;   // bytes before this offset were already in the file at start = replay
     private DateTime _creationTimeUtc;
+    private long _lengthSeen;    // file length at the last look; _position reaches it when all is read
+    private bool _catchingUp;    // from Start until CaughtUp is raised
 
     public event Action<GameLogEntry>? LineAppended;
     public event Action<string>? StatusChanged;
@@ -54,6 +56,10 @@ public sealed class GameLogWatcher : IDisposable
     /// <summary>Star Citizen's running state changed: true when the game process is running (independent of
     /// window focus), false once it is closed / exited / shut down.</summary>
     public event Action<bool>? SessionLiveChanged;
+    /// <summary>Raised once after each Start, when every line that was in the file has been raised:
+    /// the replayed history and also the lines the game wrote while that history was read. Also raised
+    /// when there is nothing to read.</summary>
+    public event Action? CaughtUp;
     public bool IsRunning { get; private set; }
     /// <summary>True while the Star Citizen process is running (independent of window focus); false when it exits.</summary>
     public bool IsSessionLive { get; private set; }
@@ -89,7 +95,16 @@ public sealed class GameLogWatcher : IDisposable
     public GameLogWatcher()
     {
         _timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _timer.Tick += (_, _) => Poll();
+        _timer.Tick += (_, _) => Tick();
+    }
+
+    // One timer tick. Internal for the headless tests.
+    internal void Tick()
+    {
+        Poll();
+        if (!_catchingUp || _position != _lengthSeen) return;
+        _catchingUp = false;
+        CaughtUp?.Invoke();
     }
 
     public void Start(string path, bool fromBeginning)
@@ -97,11 +112,13 @@ public sealed class GameLogWatcher : IDisposable
         Stop();
         _path = path ?? "";
         _partial.Clear();
+        _catchingUp = true;
         try
         {
             if (File.Exists(_path))
             {
                 long len = new FileInfo(_path).Length;
+                _lengthSeen = len;
                 // Everything already on disk is history: from the top it is replayed (and flagged as
                 // such), otherwise it is skipped outright and only new bytes are read.
                 _position = fromBeginning ? 0 : len;
@@ -112,6 +129,7 @@ public sealed class GameLogWatcher : IDisposable
             else
             {
                 _position = 0;
+                _lengthSeen = 0;
                 _replayEnd = 0;
                 _creationTimeUtc = default;
                 StatusChanged?.Invoke($"Waiting for file to appear: {_path}");
@@ -166,6 +184,7 @@ public sealed class GameLogWatcher : IDisposable
             if (!File.Exists(_path)) return;
 
             long len = new FileInfo(_path).Length;
+            _lengthSeen = len;
             // New-session detection: SC starts a fresh Game.log each launch. Catch both a
             // recreated file (creation time changes) and an in-place truncation (length drops
             // below where we were). The creation-time check also covers the case where the new

@@ -147,6 +147,7 @@ public sealed class GameLogFeed : IDisposable
         _watcher.LogReset      += _subs.LogReset;
         _watcher.StatusChanged += _subs.Status;
         _watcher.SessionLiveChanged += live => SessionLiveChanged?.Invoke(live);
+        _watcher.CaughtUp += () => CaughtUp?.Invoke();
 
         _probeTimer = new System.Windows.Threading.DispatcherTimer
         {
@@ -194,6 +195,9 @@ public sealed class GameLogFeed : IDisposable
     /// <summary>The tail was (re)pointed at this path. Feed-level and deliberately replay-agnostic:
     /// for "is that history coming to ME", a consumer uses its subscription's onStarted callback.</summary>
     public event Action<string>? Started;
+    /// <summary>Raised once after each Started, when every line that was in the file has reached the
+    /// consumers (see GameLogWatcher.CaughtUp).</summary>
+    public event Action? CaughtUp;
     /// <summary>Star Citizen's running state changed (its process appeared / exited).</summary>
     public event Action<bool>? SessionLiveChanged;
 

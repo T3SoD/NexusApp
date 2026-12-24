@@ -417,6 +417,120 @@ public class WalletTrackerTelemetryTests : IDisposable
     }
 
     [Fact]
+    public void ReconcileWaitsForTheReplayToEnd()
+    {
+        using var rig = NewRig();
+        rig.Anchor(Start, T.AddHours(-1));
+        rig.Wallet.OnFeedStarted("Game.log", true);
+
+        rig.Wallet.OnTrustedBalance(810_000, T, true);
+        rig.RunDue();
+        Assert.Empty(rig.Rows());
+        Assert.Equal(T.AddHours(-1), rig.Wallet.AnchorUtc);
+
+        rig.FeedProfit(CommoditySellLine(T.AddMinutes(-10), 10_000));
+        rig.Wallet.OnFeedCaughtUp();
+
+        Assert.Empty(rig.Rows());
+        Assert.Equal(810_000, rig.Stored(GameChannel.Live)!.Anchor);
+        Assert.Equal(T, rig.Wallet.AnchorUtc);
+        Assert.Equal("Telemetry", rig.Wallet.AnchorSource);
+    }
+
+    [Fact]
+    public void WaitingChangesKeepTheirOrder()
+    {
+        using var rig = NewAnchoredRig();
+        rig.Wallet.OnFeedStarted("Game.log", true);
+        rig.Wallet.OnTrustedBalance(799_921, T, false);
+        rig.Wallet.OnTrustedBalance(798_750, T.AddSeconds(1), false);
+        rig.RunDue();
+        Assert.Empty(rig.Rows());
+
+        rig.Wallet.OnFeedCaughtUp();
+
+        Assert.Equal(new[] { (-79L, T), (-1_171L, T.AddSeconds(1)) },
+                     rig.Rows().Select(r => (r.Amount, r.Utc)));
+        Assert.Equal(798_750, rig.Wallet.Estimate);
+
+        // Caught up again: the next change does not wait.
+        rig.Wallet.OnTrustedBalance(798_700, T.AddSeconds(9), false);
+        rig.RunDue();
+        Assert.Equal(3, rig.Rows().Count);
+    }
+
+    [Fact]
+    public void TypedBalanceDropsWaitingChanges()
+    {
+        using var rig = NewAnchoredRig();
+        rig.Wallet.OnFeedStarted("Game.log", true);
+        rig.Wallet.OnTrustedBalance(799_621, T, false);
+        rig.RunDue();
+        rig.FeedProfit(CommoditySellLine(T.AddMinutes(-1), 10_000));
+        rig.Wallet.SetManualBalance(750_000);
+
+        rig.Wallet.OnFeedCaughtUp();
+
+        Assert.Empty(rig.Rows());
+        Assert.Equal(750_000, rig.Wallet.Estimate);
+        Assert.Equal("Manual", rig.Wallet.AnchorSource);
+    }
+
+    // The whole path through the real tail: a log longer than one read, with a sell at its end.
+    [Fact]
+    public void RealReplayReachesTheLedgerBeforeTheReconcile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "nexus-wallet-telemetry-test-" + Path.GetRandomFileName());
+        Directory.CreateDirectory(dir);
+        _tempDirs.Add(dir);
+        var log = Path.Combine(dir, "Game.log");
+        File.WriteAllText(log, string.Concat(Enumerable.Repeat(new string('x', 99) + "\n", 15_000))
+                               + CommoditySellLine(T.AddMinutes(-1), 10_000) + "\n");
+
+        DateTime? anchorBefore = null, anchorAfter = null;
+        var rows = -1;
+        Exception? failure = null;
+        // Its own thread, because the tail runs on that thread's dispatcher.
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var feed = new GameLogFeed();
+                using var profit = new ProfitTracker(feed, Path.Combine(dir, "profit_history.json"),
+                                                     () => GameChannel.Live, a => a());
+                var due = new List<Action>();
+                using var wallet = new WalletTracker(profit, feed, Path.Combine(dir, "wallet.json"),
+                                                     () => GameChannel.Live, a => a(), (_, run) => due.Add(run));
+                wallet.OnTrustedBalance(Start, AnchorAt, true);
+                feed.Start(log);
+                wallet.OnTrustedBalance(Start + 10_000, T, true);
+                due.ForEach(run => run());
+                anchorBefore = wallet.AnchorUtc;
+
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                wallet.Changed += () => { if (wallet.AnchorUtc == T) frame.Continue = false; };
+                var limit = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+                limit.Tick += (_, _) => frame.Continue = false;
+                limit.Start();
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                limit.Stop();
+
+                anchorAfter = wallet.AnchorUtc;
+                rows = WalletStore.Load(Path.Combine(dir, "wallet.json"), out _)!.Channels.Single().Untracked.Count;
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(40)));
+
+        Assert.Null(failure);
+        Assert.Equal(AnchorAt, anchorBefore);
+        Assert.Equal(T, anchorAfter);
+        Assert.Equal(0, rows);
+    }
+
+    [Fact]
     public void ChangeOlderThanAScreenCaptureIsDropped()
     {
         using var rig = NewAnchoredRig();

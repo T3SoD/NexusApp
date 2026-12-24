@@ -387,6 +387,46 @@ public class GameLogFeedTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
+    // Lines the game writes while a long log replays are past the replay boundary, so the signal must
+    // wait for the end of the file and not for the end of the replayed history.
+    [Fact]
+    public void CaughtUp_IsRaisedOnce_AfterEveryLineInTheFile()
+    {
+        var root = Directory.CreateTempSubdirectory("nexus-feed-test").FullName;
+        try
+        {
+            var log = Path.Combine(root, "Game.log");
+            var filler = new string('x', 99) + "\n";
+            File.WriteAllText(log, string.Concat(Enumerable.Repeat(filler, 15_000)) + "last replayed\n");
+            using var watcher = new GameLogWatcher();
+            var seen = new List<string>();
+            watcher.LineAppended += e => { if (e.Raw[0] != 'x') seen.Add(e.Raw); };
+            watcher.CaughtUp += () => seen.Add("CAUGHT UP");
+            watcher.Start(log, fromBeginning: true);
+
+            watcher.Tick();                                   // one capped read of the backlog
+            Assert.Empty(seen);
+            File.AppendAllText(log, "written during the replay\n");
+            for (var i = 0; i < 5; i++) watcher.Tick();
+
+            Assert.Equal(new[] { "last replayed", "written during the replay", "CAUGHT UP" }, seen);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void CaughtUp_IsRaised_WhenThereIsNothingToRead()
+    {
+        using var watcher = new GameLogWatcher();
+        var raised = 0;
+        watcher.CaughtUp += () => raised++;
+        watcher.Start(Path.Combine(Path.GetTempPath(), "nexus-no-such-dir", "Game.log"), fromBeginning: true);
+
+        watcher.Tick();
+
+        Assert.Equal(1, raised);
+    }
+
     [Fact]
     public void StartPath_CustomLayout_KeepsPreferredPath()
     {

@@ -57,6 +57,11 @@ public sealed class WalletTracker : IDisposable
     // delay ends. UI thread only.
     private readonly List<TrustedChange> _pendingTrusted = new();
 
+    // Changes whose delay ended while the tail was still behind the end of Game.log, in arrival order.
+    // The ledger has not received every settled trade at that point, so they wait for the tail.
+    private readonly List<TrustedChange> _waitingForTail = new();
+    private bool _tailBehind;   // from a (re)start of the tail until it has read the whole file
+
     // A class, not a record: two changes with equal values are still two changes.
     private sealed class TrustedChange
     {
@@ -87,6 +92,7 @@ public sealed class WalletTracker : IDisposable
         _state = WalletStore.Load(_walletPath, out var reason) ?? new WalletState();
         if (reason is not null) Logger.Info($"[WALLET] starting fresh wallet state: {reason}");
         _sub = _feed.Subscribe(Ingest, includeReplay: true, onLogReset: Reset, onStarted: OnFeedStarted);
+        _feed.CaughtUp += OnFeedCaughtUp;
         _profit.Changed += OnProfitChanged;
     }
 
@@ -237,6 +243,12 @@ public sealed class WalletTracker : IDisposable
     // line that arrives late, so the race guard does not apply either.
     private void ReconcileTrusted(TrustedChange change)
     {
+        if (_tailBehind && _pendingTrusted.Contains(change))
+        {
+            Logger.Info("[WALLET] trusted reconcile waiting for Game.log");
+            _waitingForTail.Add(change);
+            return;
+        }
         if (!_pendingTrusted.Remove(change))
         {
             Logger.Info("[WALLET] trusted reconcile dropped (balance typed)");
@@ -392,7 +404,19 @@ public sealed class WalletTracker : IDisposable
     {
         bool newFile = !string.Equals(path, _feedPath, StringComparison.OrdinalIgnoreCase);
         _feedPath = path;
+        // Also when the replay goes to another consumer: new lines are read only after that history.
+        _tailBehind = true;
         if (willReplayToMe || newFile) Reset();
+    }
+
+    // The feed raises each line to every consumer before it raises CaughtUp, so the profit tracker has
+    // booked every trade in the file by now.
+    internal void OnFeedCaughtUp()
+    {
+        _tailBehind = false;
+        var waiting = _waitingForTail.ToList();
+        _waitingForTail.Clear();
+        foreach (var change in waiting) ReconcileTrusted(change);
     }
 
     private void OnProfitChanged() => Changed?.Invoke();
@@ -443,6 +467,7 @@ public sealed class WalletTracker : IDisposable
     public void Dispose()
     {
         Flush();
+        _feed.CaughtUp -= OnFeedCaughtUp;
         _profit.Changed -= OnProfitChanged;
         _sub?.Dispose();
         _sub = null;
